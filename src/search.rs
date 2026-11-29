@@ -138,6 +138,19 @@ pub struct SearchResults<T> {
     /// The search query's performance trace.
     /// Returned when `showPerformanceDetails` is enabled.
     pub performance_details: Option<Value>,
+    /// Per-query metadata returned when the request includes Meili-Include-Metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<SearchMetadata>,
+}
+
+/// Diagnostic metadata for a single search or one element of a multi-search.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMetadata {
+    pub query_uid: Option<String>,
+    pub index_uid: Option<String>,
+    /// Condition-by-condition diagnostics for the inline rule.
+    pub inline_rule_condition_outcomes: Option<Value>,
 }
 
 fn serialize_attributes_to_crop_with_wildcard<S: Serializer>(
@@ -418,6 +431,10 @@ pub struct SearchQuery<'a, Http: HttpClient> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<Value>,
 
+    /// Preview a dynamic search rule without saving it (Enterprise, dynamicSearchRules).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline_rule: Option<Value>,
+
     /// Request exhaustive facet counts up to the limit defined by `maxTotalHits`.
     ///
     /// When set to `true`, Meilisearch computes exact facet counts instead of approximate ones.
@@ -477,6 +494,7 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
             vector: None,
             retrieve_vectors: None,
             media: None,
+            inline_rule: None,
             exhaustive_facet_count: None,
             distinct: None,
             ranking_score_threshold: None,
@@ -731,6 +749,12 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
         self
     }
 
+    /// Supply an inline dynamic search rule for this query.
+    pub fn with_inline_rule(&mut self, rule: Value) -> &mut Self {
+        self.inline_rule = Some(rule);
+        self
+    }
+
     pub fn with_distinct<'b>(&'b mut self, distinct: &'a str) -> &'b mut SearchQuery<'a, Http> {
         self.distinct = Some(distinct);
         self
@@ -776,6 +800,18 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
         &'a self,
     ) -> Result<SearchResults<T>, Error> {
         self.index.execute_query::<T>(self).await
+    }
+}
+
+#[cfg(feature = "reqwest")]
+impl SearchQuery<'_, DefaultHttpClient> {
+    /// Execute this search with per-query metadata, including inline rule condition outcomes.
+    pub async fn execute_with_metadata<T: 'static + DeserializeOwned + Send + Sync>(
+        &self,
+    ) -> Result<SearchResults<T>, Error> {
+        let mut index = self.index.clone();
+        index.client.http_client.include_search_metadata = true;
+        index.execute_query(self).await
     }
 }
 
@@ -853,6 +889,18 @@ impl<'a, 'b, Http: HttpClient> MultiSearchQuery<'a, 'b, Http> {
         &'a self,
     ) -> Result<MultiSearchResponse<T>, Error> {
         self.client.execute_multi_search_query::<T>(self).await
+    }
+}
+
+#[cfg(feature = "reqwest")]
+impl MultiSearchQuery<'_, '_, DefaultHttpClient> {
+    /// Execute this multi-search with per-query metadata for each result.
+    pub async fn execute_with_metadata<T: 'static + DeserializeOwned + Send + Sync>(
+        &self,
+    ) -> Result<MultiSearchResponse<T>, Error> {
+        let mut client = self.client.clone();
+        client.http_client.include_search_metadata = true;
+        client.execute_multi_search_query(self).await
     }
 }
 
@@ -1185,6 +1233,75 @@ pub(crate) mod tests {
                 }
             }))
         );
+    }
+
+    #[tokio::test]
+    async fn inline_rule_preview() {
+        let mut server = mockito::Server::new_async().await;
+        let client = Client::new(server.url(), None::<String>).unwrap();
+        let index = client.index("movies");
+        let rule = json!({"uid": "boost", "actions": {"scale": [{"filter": "hero = batman", "weight": 1.2}]}});
+        let outcomes = json!({"satisfiesActiveCondition": true});
+        let result = json!({"query": "", "hits": [], "processingTimeMs": 1,
+            "metadata": {"inlineRuleConditionOutcomes": outcomes}});
+        let single = server
+            .mock("POST", "/indexes/movies/search")
+            .match_header("meili-include-metadata", "true")
+            .match_body(mockito::Matcher::Json(json!({"inlineRule": rule})))
+            .with_body(result.to_string())
+            .create_async()
+            .await;
+        let preview = index.search().with_inline_rule(rule.clone()).build();
+        let response = preview.execute_with_metadata::<Value>().await.unwrap();
+        assert_eq!(
+            response
+                .metadata
+                .unwrap()
+                .inline_rule_condition_outcomes
+                .as_ref(),
+            Some(&outcomes)
+        );
+        single.assert_async().await;
+
+        let ordinary = server
+            .mock("POST", "/indexes/movies/search")
+            .match_header("meili-include-metadata", mockito::Matcher::Missing)
+            .match_body(mockito::Matcher::Json(json!({})))
+            .with_body(json!({"query":"","hits":[],"processingTimeMs":0}).to_string())
+            .create_async()
+            .await;
+        assert!(index
+            .search()
+            .execute::<Value>()
+            .await
+            .unwrap()
+            .metadata
+            .is_none());
+        ordinary.assert_async().await;
+
+        let multi = server.mock("POST", "/multi-search")
+            .match_header("meili-include-metadata", "true")
+            .match_body(mockito::Matcher::Json(json!({"queries": [{"indexUid": "movies"}, {"indexUid": "movies", "inlineRule": rule}]})))
+            .with_body(json!({"results": [{"query":"","hits":[],"processingTimeMs":0}, result]}).to_string())
+            .create_async().await;
+        let response = client
+            .multi_search()
+            .with_search_query(index.search())
+            .with_search_query(preview)
+            .execute_with_metadata::<Value>()
+            .await
+            .unwrap();
+        assert!(response.results[0].metadata.is_none());
+        assert_eq!(
+            response.results[1]
+                .metadata
+                .as_ref()
+                .unwrap()
+                .inline_rule_condition_outcomes
+                .as_ref(),
+            Some(&outcomes)
+        );
+        multi.assert_async().await;
     }
 
     #[derive(Debug, Serialize, Deserialize, PartialEq)]
