@@ -67,6 +67,18 @@ pub struct FacetingSettings {
     pub sort_facet_values_by: Option<BTreeMap<String, FacetSortValue>>,
 }
 
+/// Word position settings.
+#[derive(Serialize, Deserialize, Default, Debug, Clone, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WordPositionSettings {
+    /// Whether word positions are computed at indexing time. Defaults to `true`.
+    ///
+    /// Disabling it speeds up indexing, but skips the `wordPosition` ranking rule (also inside
+    /// the `attribute` ranking rule) and degrades `exactness`. `None` is sent as `null`, which
+    /// resets the value to its default.
+    pub enabled: Option<bool>,
+}
+
 /// Filterable attribute settings.
 ///
 /// Meilisearch supports a mixed syntax: either a plain attribute name
@@ -290,6 +302,9 @@ pub struct Settings {
     /// Proximity precision settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proximity_precision: Option<String>,
+    /// Word position settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_position: Option<WordPositionSettings>,
     /// Embedders translate documents and queries into vector embeddings
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedders: Option<HashMap<String, Embedder>>,
@@ -523,6 +538,15 @@ impl Settings {
     pub fn with_proximity_precision(self, proximity_precision: impl AsRef<str>) -> Settings {
         Settings {
             proximity_precision: Some(proximity_precision.as_ref().to_string()),
+            ..self
+        }
+    }
+
+    /// Set the word position settings of the [Index].
+    #[must_use]
+    pub fn with_word_position(self, word_position: WordPositionSettings) -> Settings {
+        Settings {
+            word_position: Some(word_position),
             ..self
         }
     }
@@ -1043,6 +1067,39 @@ impl<Http: HttpClient> Index<Http> {
             .request::<(), (), String>(
                 &format!(
                     "{}/indexes/{}/settings/proximity-precision",
+                    self.client.host, self.uid
+                ),
+                Method::Get { query: () },
+                200,
+            )
+            .await
+    }
+
+    /// Get [word position settings](https://www.meilisearch.com/docs/reference/api/settings/update-wordposition) of the [Index].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use meilisearch_sdk::{client::*, indexes::*, settings::WordPositionSettings};
+    /// #
+    /// # let MEILISEARCH_URL = option_env!("MEILISEARCH_URL").unwrap_or("http://localhost:7700");
+    /// # let MEILISEARCH_API_KEY = option_env!("MEILISEARCH_API_KEY").unwrap_or("masterKey");
+    /// #
+    /// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    /// # let client = Client::new(MEILISEARCH_URL, Some(MEILISEARCH_API_KEY)).unwrap();
+    /// # client.create_index("get_word_position", None).await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// let index = client.index("get_word_position");
+    ///
+    /// let word_position = index.get_word_position().await.unwrap();
+    /// # index.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// # });
+    /// ```
+    pub async fn get_word_position(&self) -> Result<WordPositionSettings, Error> {
+        self.client
+            .http_client
+            .request::<(), (), WordPositionSettings>(
+                &format!(
+                    "{}/indexes/{}/settings/word-position",
                     self.client.host, self.uid
                 ),
                 Method::Get { query: () },
@@ -2066,6 +2123,48 @@ impl<Http: HttpClient> Index<Http> {
             .await
     }
 
+    /// Update [word position settings](https://www.meilisearch.com/docs/reference/api/settings/update-wordposition) of the [Index].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use meilisearch_sdk::{client::*, indexes::*, settings::WordPositionSettings};
+    /// #
+    /// # let MEILISEARCH_URL = option_env!("MEILISEARCH_URL").unwrap_or("http://localhost:7700");
+    /// # let MEILISEARCH_API_KEY = option_env!("MEILISEARCH_API_KEY").unwrap_or("masterKey");
+    /// #
+    /// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    /// # let client = Client::new(MEILISEARCH_URL, Some(MEILISEARCH_API_KEY)).unwrap();
+    /// # client.create_index("set_word_position", None).await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// let index = client.index("set_word_position");
+    ///
+    /// let word_position = WordPositionSettings {
+    ///     enabled: Some(false),
+    /// };
+    /// let task = index.set_word_position(&word_position).await.unwrap();
+    /// # index.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// # });
+    /// ```
+    pub async fn set_word_position(
+        &self,
+        word_position: &WordPositionSettings,
+    ) -> Result<TaskInfo, Error> {
+        self.client
+            .http_client
+            .request::<(), &WordPositionSettings, TaskInfo>(
+                &format!(
+                    "{}/indexes/{}/settings/word-position",
+                    self.client.host, self.uid
+                ),
+                Method::Patch {
+                    query: (),
+                    body: word_position,
+                },
+                202,
+            )
+            .await
+    }
+
     /// Update [facet-search settings](https://www.meilisearch.com/docs/reference/api/settings#facet-search) settings of the [Index].
     ///
     /// # Example
@@ -2676,6 +2775,39 @@ impl<Http: HttpClient> Index<Http> {
             .request::<(), (), TaskInfo>(
                 &format!(
                     "{}/indexes/{}/settings/proximity-precision",
+                    self.client.host, self.uid
+                ),
+                Method::Delete { query: () },
+                202,
+            )
+            .await
+    }
+
+    /// Reset [word position settings](https://www.meilisearch.com/docs/reference/api/settings/update-wordposition) of the [Index].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use meilisearch_sdk::{client::*, indexes::*, settings::WordPositionSettings};
+    /// #
+    /// # let MEILISEARCH_URL = option_env!("MEILISEARCH_URL").unwrap_or("http://localhost:7700");
+    /// # let MEILISEARCH_API_KEY = option_env!("MEILISEARCH_API_KEY").unwrap_or("masterKey");
+    /// #
+    /// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    /// # let client = Client::new(MEILISEARCH_URL, Some(MEILISEARCH_API_KEY)).unwrap();
+    /// # client.create_index("reset_word_position", None).await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// let index = client.index("reset_word_position");
+    ///
+    /// let task = index.reset_word_position().await.unwrap();
+    /// # index.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
+    /// # });
+    /// ```
+    pub async fn reset_word_position(&self) -> Result<TaskInfo, Error> {
+        self.client
+            .http_client
+            .request::<(), (), TaskInfo>(
+                &format!(
+                    "{}/indexes/{}/settings/word-position",
                     self.client.host, self.uid
                 ),
                 Method::Delete { query: () },
@@ -3498,6 +3630,54 @@ mod tests {
         let default = index.get_proximity_precision().await.unwrap();
 
         assert_eq!(expected, default);
+    }
+
+    #[meilisearch_test]
+    async fn test_get_word_position(index: Index) {
+        let expected = WordPositionSettings {
+            enabled: Some(true),
+        };
+
+        let res = index.get_word_position().await.unwrap();
+
+        assert_eq!(expected, res);
+    }
+
+    #[meilisearch_test]
+    async fn test_set_and_reset_word_position(client: Client, index: Index) {
+        let disabled = WordPositionSettings {
+            enabled: Some(false),
+        };
+
+        let task_info = index.set_word_position(&disabled).await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+        assert_eq!(disabled, index.get_word_position().await.unwrap());
+
+        let task_info = index.reset_word_position().await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+        let res = index.get_word_position().await.unwrap();
+        assert_eq!(Some(true), res.enabled);
+    }
+
+    #[meilisearch_test]
+    async fn test_set_and_reset_word_position_in_settings(client: Client, index: Index) {
+        let disabled = WordPositionSettings {
+            enabled: Some(false),
+        };
+        let settings = Settings::new().with_word_position(disabled.clone());
+
+        let task_info = index.set_settings(&settings).await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+        let res = index.get_settings().await.unwrap();
+        assert_eq!(Some(disabled), res.word_position);
+
+        let task_info = index.reset_settings().await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+        let res = index.get_settings().await.unwrap();
+        assert_eq!(
+            Some(true),
+            res.word_position.and_then(|setting| setting.enabled)
+        );
     }
 
     #[meilisearch_test]

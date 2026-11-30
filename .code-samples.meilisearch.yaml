@@ -1242,6 +1242,27 @@ reset_proximity_precision_settings_1: |-
     .reset_proximity_precision()
     .await
     .unwrap();
+get_word_position_settings_1: |-
+  let word_position: WordPositionSettings = client
+    .index("books")
+    .get_word_position()
+    .await
+    .unwrap();
+update_word_position_settings_1: |-
+  let word_position = WordPositionSettings {
+    enabled: Some(false),
+  };
+  let task: TaskInfo = client
+    .index("books")
+    .set_word_position(&word_position)
+    .await
+    .unwrap();
+reset_word_position_settings_1: |-
+  let task: TaskInfo = client
+    .index("books")
+    .reset_word_position()
+    .await
+    .unwrap();
 get_facet_search_settings_1: |-
   let facet_search: bool = client
     .index(INDEX_UID)
