@@ -307,7 +307,11 @@ pub struct SearchQuery<'a, Http: HttpClient> {
     /// **Default: all attributes found in the documents.**
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facets: Option<Selectors<&'a [&'a str]>>,
-    /// Attributes to sort.
+    /// Borrowed sort rules. A value here takes precedence over rules set with
+    /// [`Self::with_sort_iter`].
+    ///
+    /// Use [`Self::clear_sort`] to remove rules from both sources. Setting this field
+    /// to `None` removes only the borrowed rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<&'a [&'a str]>,
     #[serde(rename = "sort", skip_serializing_if = "Option::is_none")]
@@ -626,6 +630,7 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
     ///
     /// Use this when the rules come from a local collection or computed values.
     /// As with the borrowed builder, rules are applied in the order provided.
+    /// Use [`Self::clear_sort`] to remove these rules.
     pub fn with_sort_iter(
         &mut self,
         sort: impl IntoIterator<Item = impl Into<String>>,
@@ -1750,6 +1755,11 @@ pub(crate) mod tests {
         assert_eq!(
             serde_json::to_string(&query).unwrap(),
             r#"{"sort":["title:asc"]}"#
+        );
+        query.sort = None;
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            json!({"sort": ["rating:desc"]})
         );
         query.with_sort(&["title:desc"]);
         assert_eq!(
