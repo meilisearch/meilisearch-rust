@@ -257,7 +257,7 @@ type AttributeToCrop<'a> = (&'a str, Option<usize>);
 ///     .build(); // you can also execute() instead of build()
 /// ```
 #[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct SearchQuery<'a, Http: HttpClient> {
     #[serde(skip_serializing)]
     index: &'a Index<Http>,
@@ -307,9 +307,15 @@ pub struct SearchQuery<'a, Http: HttpClient> {
     /// **Default: all attributes found in the documents.**
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facets: Option<Selectors<&'a [&'a str]>>,
-    /// Attributes to sort.
+    /// Borrowed sort rules. A value here takes precedence over rules set with
+    /// [`Self::with_sort_iter`].
+    ///
+    /// Use [`Self::clear_sort`] to remove rules from both sources. Setting this field
+    /// to `None` removes only the borrowed rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<&'a [&'a str]>,
+    #[serde(rename = "sort", skip_serializing_if = "Option::is_none")]
+    owned_sort: Option<Vec<String>>,
     /// Attributes to perform the search on.
     ///
     /// Specify the subset of searchableAttributes for a search without modifying Meilisearch’s index settings.
@@ -435,6 +441,21 @@ pub struct SearchQuery<'a, Http: HttpClient> {
     pub show_performance_details: Option<bool>,
 }
 
+impl<Http: HttpClient> Serialize for SearchQuery<'_, Http> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.sort.is_some() && self.owned_sort.is_some() {
+            // Keep direct writes to the public sort field working.
+            let query = Self {
+                owned_sort: None,
+                ..self.clone()
+            };
+            Self::serialize(&query, serializer)
+        } else {
+            Self::serialize(self, serializer)
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryFederationOptions {
@@ -459,6 +480,7 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
             hits_per_page: None,
             filter: None,
             sort: None,
+            owned_sort: None,
             facets: None,
             attributes_to_search_on: None,
             attributes_to_retrieve: None,
@@ -600,6 +622,28 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
 
     pub fn with_sort<'b>(&'b mut self, sort: &'a [&'a str]) -> &'b mut SearchQuery<'a, Http> {
         self.sort = Some(sort);
+        self.owned_sort = None;
+        self
+    }
+
+    /// Set sort rules from an iterator, storing the rules in the query.
+    ///
+    /// Use this when the rules come from a local collection or computed values.
+    /// As with the borrowed builder, rules are applied in the order provided.
+    /// Use [`Self::clear_sort`] to remove these rules.
+    pub fn with_sort_iter(
+        &mut self,
+        sort: impl IntoIterator<Item = impl Into<String>>,
+    ) -> &mut Self {
+        self.sort = None;
+        self.owned_sort = Some(sort.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Remove any sort rules from this query.
+    pub fn clear_sort(&mut self) -> &mut Self {
+        self.sort = None;
+        self.owned_sort = None;
         self
     }
 
@@ -1667,6 +1711,69 @@ pub(crate) mod tests {
         let results: SearchResults<Document> = index.execute_query(&query).await?;
         assert_eq!(results.hits.len(), 7);
         Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_query_sort_from_iterator(client: Client, index: Index) -> Result<(), Error> {
+        let task = index.set_sortable_attributes(["rating", "title"]).await?;
+        assert!(task
+            .wait_for_completion(&client, None, None)
+            .await?
+            .is_success());
+        let documents = [
+            json!({"id": 1, "rating": 1, "title": "A"}),
+            json!({"id": 2, "rating": 2, "title": "B"}),
+            json!({"id": 3, "rating": 2, "title": "A"}),
+        ];
+        let task = index.add_or_replace(&documents, Some("id")).await?;
+        assert!(task
+            .wait_for_completion(&client, None, None)
+            .await?
+            .is_success());
+
+        fn apply_sort<Http: HttpClient>(query: &mut SearchQuery<'_, Http>) {
+            let rules = vec!["rating:desc".to_owned(), "title:asc".to_owned()];
+            query.with_sort_iter(rules);
+        }
+
+        let mut query = index.search();
+        apply_sort(&mut query);
+        let results = query.build().execute::<Value>().await?;
+        let ids: Vec<_> = results.hits.iter().map(|hit| &hit.result["id"]).collect();
+        assert_eq!(ids, [&json!(3), &json!(2), &json!(1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_query_sort_replacement_and_clear() {
+        let client = Client::new("http://localhost:7700", None::<String>).unwrap();
+        let index = client.index("movies");
+        let mut query = index.search();
+
+        query.with_sort_iter(["rating:desc"]);
+        query.sort = Some(&["title:asc"]);
+        assert_eq!(
+            serde_json::to_string(&query).unwrap(),
+            r#"{"sort":["title:asc"]}"#
+        );
+        query.sort = None;
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            json!({"sort": ["rating:desc"]})
+        );
+        query.with_sort(&["title:desc"]);
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            json!({"sort": ["title:desc"]})
+        );
+
+        query.with_sort_iter(["rating:asc"]);
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            json!({"sort": ["rating:asc"]})
+        );
+        query.clear_sort();
+        assert_eq!(serde_json::to_value(&query).unwrap(), json!({}));
     }
 
     #[meilisearch_test]
