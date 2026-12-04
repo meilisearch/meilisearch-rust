@@ -221,6 +221,14 @@ pub struct LocalizedAttributes {
     pub attribute_patterns: Vec<String>,
 }
 
+/// A document field containing primary keys from another index.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKey {
+    pub foreign_index_uid: String,
+    pub field_name: String,
+}
+
 /// Struct representing a set of settings.
 ///
 /// You can build this struct using the builder syntax.
@@ -305,6 +313,9 @@ pub struct Settings {
     /// LocalizedAttributes settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub localized_attributes: Option<Vec<LocalizedAttributes>>,
+    /// Cross-index document relations. Requires the server's experimental foreignKeys feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreign_keys: Option<Vec<ForeignKey>>,
 }
 
 #[allow(missing_docs)]
@@ -313,6 +324,15 @@ impl Settings {
     #[must_use]
     pub fn new() -> Settings {
         Self::default()
+    }
+
+    /// Replace the foreign keys for this index.
+    #[must_use]
+    pub fn with_foreign_keys(self, foreign_keys: impl IntoIterator<Item = ForeignKey>) -> Settings {
+        Settings {
+            foreign_keys: Some(foreign_keys.into_iter().collect()),
+            ..self
+        }
     }
 
     #[must_use]
@@ -2914,6 +2934,54 @@ impl<Http: HttpClient> Index<Http> {
             )
             .await
     }
+
+    /// Read the index's experimental document relations.
+    pub async fn get_foreign_keys(&self) -> Result<Vec<ForeignKey>, Error> {
+        self.client
+            .http_client
+            .request::<(), (), Vec<ForeignKey>>(
+                &format!(
+                    "{}/indexes/{}/settings/foreign-keys",
+                    self.client.host, self.uid
+                ),
+                Method::Get { query: () },
+                200,
+            )
+            .await
+    }
+
+    /// Replace the index's experimental document relations.
+    pub async fn set_foreign_keys(&self, foreign_keys: &[ForeignKey]) -> Result<TaskInfo, Error> {
+        self.client
+            .http_client
+            .request::<(), &[ForeignKey], TaskInfo>(
+                &format!(
+                    "{}/indexes/{}/settings/foreign-keys",
+                    self.client.host, self.uid
+                ),
+                Method::Put {
+                    query: (),
+                    body: foreign_keys,
+                },
+                202,
+            )
+            .await
+    }
+
+    /// Reset the index's experimental document relations.
+    pub async fn reset_foreign_keys(&self) -> Result<TaskInfo, Error> {
+        self.client
+            .http_client
+            .request::<(), (), TaskInfo>(
+                &format!(
+                    "{}/indexes/{}/settings/foreign-keys",
+                    self.client.host, self.uid
+                ),
+                Method::Delete { query: () },
+                202,
+            )
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -3672,6 +3740,61 @@ mod tests {
 
         let res = index.get_dictionary().await.unwrap();
         assert_eq!(separator, res);
+    }
+
+    #[meilisearch_test]
+    async fn test_foreign_keys(client: Client, index: Index, authors: Index) {
+        let features = crate::features::ExperimentalFeatures::new(&client)
+            .set_foreign_keys(true)
+            .update()
+            .await
+            .unwrap();
+        assert!(features.foreign_keys);
+        assert!(index.get_foreign_keys().await.unwrap().is_empty());
+
+        let key = ForeignKey {
+            foreign_index_uid: authors.uid.clone(),
+            field_name: "author".into(),
+        };
+        let task = index
+            .set_foreign_keys(std::slice::from_ref(&key))
+            .await
+            .unwrap();
+        assert!(client
+            .wait_for_task(task, None, None)
+            .await
+            .unwrap()
+            .is_success());
+        assert_eq!(
+            index.get_settings().await.unwrap().foreign_keys,
+            Some(vec![key.clone()])
+        );
+
+        let keys = vec![
+            key,
+            ForeignKey {
+                foreign_index_uid: authors.uid.clone(),
+                field_name: "related_authors".into(),
+            },
+        ];
+        let task = index
+            .set_settings(&Settings::new().with_foreign_keys(keys.clone()))
+            .await
+            .unwrap();
+        assert!(client
+            .wait_for_task(task, None, None)
+            .await
+            .unwrap()
+            .is_success());
+        assert_eq!(index.get_foreign_keys().await.unwrap(), keys);
+
+        let task = index.reset_foreign_keys().await.unwrap();
+        assert!(client
+            .wait_for_task(task, None, None)
+            .await
+            .unwrap()
+            .is_success());
+        assert!(index.get_foreign_keys().await.unwrap().is_empty());
     }
 
     #[meilisearch_test]
