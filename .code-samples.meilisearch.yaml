@@ -1434,3 +1434,15 @@ webhooks_patch_1: |-
     .unwrap();
 webhooks_delete_1: |-
   client.delete_webhook("WEBHOOK_UUID").await.unwrap();
+get_foreign_keys_setting_1: |-
+  let keys = client.index("books").get_foreign_keys().await.unwrap();
+update_foreign_keys_setting_1: |-
+  use meilisearch_sdk::settings::ForeignKey;
+
+  let keys = ["author", "related_authors"].map(|field| ForeignKey {
+    foreign_index_uid: "authors".into(),
+    field_name: field.into(),
+  });
+  let task = client.index("books").set_foreign_keys(&keys).await.unwrap();
+reset_foreign_keys_setting_1: |-
+  let task = client.index("books").reset_foreign_keys().await.unwrap();

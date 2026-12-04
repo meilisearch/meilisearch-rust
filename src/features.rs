@@ -16,6 +16,8 @@ pub struct ExperimentalFeaturesResult {
     pub edit_documents_by_function: bool,
     #[serde(default)]
     pub multimodal: bool,
+    #[serde(default)]
+    pub foreign_keys: bool,
 }
 
 /// Struct representing the experimental features request.
@@ -49,6 +51,8 @@ pub struct ExperimentalFeatures<'a, Http: HttpClient> {
     pub edit_documents_by_function: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub multimodal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreign_keys: Option<bool>,
 }
 
 impl<'a, Http: HttpClient> ExperimentalFeatures<'a, Http> {
@@ -62,6 +66,7 @@ impl<'a, Http: HttpClient> ExperimentalFeatures<'a, Http> {
             contains_filter: None,
             edit_documents_by_function: None,
             multimodal: None,
+            foreign_keys: None,
         }
     }
 
@@ -143,6 +148,12 @@ impl<'a, Http: HttpClient> ExperimentalFeatures<'a, Http> {
 
     pub fn set_network(&mut self, network: bool) -> &mut Self {
         self.network = Some(network);
+        self
+    }
+
+    /// Enable or disable experimental cross-index document relations on the server.
+    pub fn set_foreign_keys(&mut self, enabled: bool) -> &mut Self {
+        self.foreign_keys = Some(enabled);
         self
     }
 
