@@ -1,7 +1,10 @@
 use crate::{
     client::Client,
     documents::{DocumentDeletionQuery, DocumentQuery, DocumentsQuery, DocumentsResults},
-    errors::{Error, MeilisearchCommunicationError, MeilisearchError, MEILISEARCH_VERSION_HINT},
+    errors::{
+        Error, ErrorCode, ErrorType, MeilisearchCommunicationError, MeilisearchError,
+        MEILISEARCH_VERSION_HINT,
+    },
     request::*,
     search::*,
     similar::*,
@@ -75,6 +78,59 @@ pub struct Index<Http: HttpClient = DefaultHttpClient> {
     #[serde(with = "time::serde::rfc3339::option")]
     pub created_at: Option<OffsetDateTime>,
     pub primary_key: Option<String>,
+}
+
+fn is_valid_document_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 511
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_index_not_found(error: &Error) -> bool {
+    matches!(error, Error::Meilisearch(error) if error.error_code == ErrorCode::IndexNotFound)
+}
+
+fn infer_primary_key(documents: &[serde_json::Value]) -> Option<String> {
+    let first = documents.first().and_then(serde_json::Value::as_object)?;
+    let mut candidates = first
+        .keys()
+        .filter(|key| key.to_lowercase().ends_with("id"));
+    let candidate = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    Some(candidate.clone())
+}
+
+fn check_document_ids(
+    documents: &[serde_json::Value],
+    primary_key: Option<&str>,
+) -> Result<(), Error> {
+    let Some(primary_key) = primary_key else {
+        return Ok(());
+    };
+    for document in documents {
+        let Some(id) = document
+            .get(primary_key)
+            .and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        if !is_valid_document_id(id) {
+            return Err(Error::Meilisearch(MeilisearchError {
+                error_message: format!(
+                    "Document identifier `\"{id}\"` is invalid. A document identifier can be of type integer or string, only composed of alphanumeric characters (a-z A-Z 0-9), hyphens (-) and underscores (_), and can not be more than 511 bytes."
+                ),
+                error_code: ErrorCode::InvalidDocumentId,
+                error_type: ErrorType::InvalidRequest,
+                error_link: "https://docs.meilisearch.com/errors#invalid_document_id"
+                    .to_string(),
+            }));
+        }
+    }
+    Ok(())
 }
 
 impl<Http: HttpClient> Index<Http> {
@@ -565,6 +621,65 @@ impl<Http: HttpClient> Index<Http> {
             .await
     }
 
+    async fn fetch_server_primary_key(&self) -> Result<Option<String>, Error> {
+        let raw_index = self.client.get_raw_index(&self.uid).await?;
+        Ok(raw_index
+            .get("primaryKey")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string))
+    }
+
+    async fn resolve_document_id_key(
+        &self,
+        documents: &[serde_json::Value],
+        primary_key: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let server_key = match self.fetch_server_primary_key().await {
+            Ok(server_key) => server_key,
+            Err(error) if is_index_not_found(&error) => None,
+            Err(_) => return Ok(None),
+        };
+        if let (Some(server_key), Some(primary_key)) = (&server_key, primary_key) {
+            if server_key != primary_key {
+                return Ok(None);
+            }
+        }
+        Ok(server_key
+            .or_else(|| primary_key.map(str::to_string))
+            .or_else(|| infer_primary_key(documents)))
+    }
+
+    async fn prepare_document_payloads<T: Serialize>(
+        &self,
+        documents: &[T],
+        primary_key: Option<&str>,
+        window_size: usize,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        let window_size = window_size.max(1);
+        let mut resolved_key: Option<Option<String>> = None;
+        let mut payloads = Vec::new();
+        for window in documents.chunks(window_size) {
+            let bytes = serde_json::to_vec(window)?;
+            let window_documents: Vec<serde_json::Value> = serde_json::from_slice(&bytes)?;
+            let key = match &resolved_key {
+                Some(key) => key.clone(),
+                None => {
+                    let key = self
+                        .resolve_document_id_key(&window_documents, primary_key)
+                        .await?;
+                    resolved_key = Some(key.clone());
+                    key
+                }
+            };
+            check_document_ids(&window_documents, key.as_deref())?;
+            payloads.push(bytes);
+        }
+        if payloads.is_empty() {
+            payloads.push(b"[]".to_vec());
+        }
+        Ok(payloads)
+    }
+
     /// Add a list of documents or replace them if they already exist.
     ///
     /// If you send an already existing document (same id) the **whole existing document** will be overwritten by the new document.
@@ -623,6 +738,22 @@ impl<Http: HttpClient> Index<Http> {
         documents: &[T],
         primary_key: Option<&str>,
     ) -> Result<TaskInfo, Error> {
+        let payload = self
+            .prepare_document_payloads(documents, primary_key, documents.len().max(1))
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| b"[]".to_vec());
+        self.submit_add_or_replace_payload(payload, primary_key)
+            .await
+    }
+
+    async fn submit_add_or_replace_payload(
+        &self,
+        payload: Vec<u8>,
+        primary_key: Option<&str>,
+    ) -> Result<TaskInfo, Error> {
+        use futures_util::io::Cursor;
         let url = if let Some(primary_key) = primary_key {
             format!(
                 "{}/indexes/{}/documents?primaryKey={}",
@@ -633,12 +764,13 @@ impl<Http: HttpClient> Index<Http> {
         };
         self.client
             .http_client
-            .request::<(), &[T], TaskInfo>(
+            .stream_request::<(), Cursor<Vec<u8>>, TaskInfo>(
                 &url,
                 Method::Post {
                     query: (),
-                    body: documents,
+                    body: Cursor::new(payload),
                 },
+                "application/json",
                 202,
             )
             .await
@@ -959,6 +1091,22 @@ impl<Http: HttpClient> Index<Http> {
         documents: &[T],
         primary_key: Option<&str>,
     ) -> Result<TaskInfo, Error> {
+        let payload = self
+            .prepare_document_payloads(documents, primary_key, documents.len().max(1))
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| b"[]".to_vec());
+        self.submit_add_or_update_payload(payload, primary_key)
+            .await
+    }
+
+    async fn submit_add_or_update_payload(
+        &self,
+        payload: Vec<u8>,
+        primary_key: Option<&str>,
+    ) -> Result<TaskInfo, Error> {
+        use futures_util::io::Cursor;
         let url = if let Some(primary_key) = primary_key {
             format!(
                 "{}/indexes/{}/documents?primaryKey={}",
@@ -969,12 +1117,13 @@ impl<Http: HttpClient> Index<Http> {
         };
         self.client
             .http_client
-            .request::<(), &[T], TaskInfo>(
+            .stream_request::<(), Cursor<Vec<u8>>, TaskInfo>(
                 &url,
                 Method::Put {
                     query: (),
-                    body: documents,
+                    body: Cursor::new(payload),
                 },
+                "application/json",
                 202,
             )
             .await
@@ -1260,9 +1409,19 @@ impl<Http: HttpClient> Index<Http> {
         &mut self,
         primary_key: impl AsRef<str>,
     ) -> Result<TaskInfo, Error> {
+        let previous_primary_key = self.primary_key.take();
         self.primary_key = Some(primary_key.as_ref().to_string());
 
-        self.update().await
+        match self.update().await {
+            Ok(task) => {
+                self.primary_key = None;
+                Ok(task)
+            }
+            Err(error) => {
+                self.primary_key = previous_primary_key;
+                Err(error)
+            }
+        }
     }
 
     /// Fetch the information of the index as a raw JSON [Index], this index should already exist.
@@ -1629,9 +1788,16 @@ impl<Http: HttpClient> Index<Http> {
         batch_size: Option<usize>,
         primary_key: Option<&str>,
     ) -> Result<Vec<TaskInfo>, Error> {
-        let mut task = Vec::with_capacity(documents.len());
-        for document_batch in documents.chunks(batch_size.unwrap_or(1000)) {
-            task.push(self.add_documents(document_batch, primary_key).await?);
+        let batch_size = batch_size.unwrap_or(1000);
+        let payloads = self
+            .prepare_document_payloads(documents, primary_key, batch_size)
+            .await?;
+        let mut task = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            task.push(
+                self.submit_add_or_replace_payload(payload, primary_key)
+                    .await?,
+            );
         }
         Ok(task)
     }
@@ -1717,9 +1883,16 @@ impl<Http: HttpClient> Index<Http> {
         batch_size: Option<usize>,
         primary_key: Option<&str>,
     ) -> Result<Vec<TaskInfo>, Error> {
-        let mut task = Vec::with_capacity(documents.len());
-        for document_batch in documents.chunks(batch_size.unwrap_or(1000)) {
-            task.push(self.add_or_update(document_batch, primary_key).await?);
+        let batch_size = batch_size.unwrap_or(1000);
+        let payloads = self
+            .prepare_document_payloads(documents, primary_key, batch_size)
+            .await?;
+        let mut task = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            task.push(
+                self.submit_add_or_update_payload(payload, primary_key)
+                    .await?,
+            );
         }
         Ok(task)
     }
@@ -2500,6 +2673,1194 @@ mod tests {
             .await?;
 
         assert!(task.is_success());
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_with_invalid_document_id(index: Index) -> Result<(), Error> {
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let error = index
+            .add_documents(
+                &[SimpleStruct {
+                    id: "te'st",
+                    value: 2,
+                }],
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_with_invalid_document_id_explicit_primary_key(
+        index: Index,
+    ) -> Result<(), Error> {
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let error = index
+            .add_documents(
+                &[
+                    SimpleStruct {
+                        id: "test",
+                        value: 1,
+                    },
+                    SimpleStruct {
+                        id: "te'st",
+                        value: 2,
+                    },
+                ],
+                Some("id"),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_or_update_with_invalid_document_id(index: Index) -> Result<(), Error> {
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let error = index
+            .add_or_update(
+                &[SimpleStruct {
+                    id: "te'st",
+                    value: 2,
+                }],
+                None,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_with_valid_document_id(
+        client: Client,
+        index: Index,
+    ) -> Result<(), Error> {
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+            title: &'a str,
+        }
+
+        let task = index
+            .add_documents(
+                &[
+                    SimpleStruct {
+                        id: "test",
+                        value: 1,
+                        title: "it's fine",
+                    },
+                    SimpleStruct {
+                        id: "te-st_1",
+                        value: 2,
+                        title: "plain",
+                    },
+                ],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 2);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_wide_integer_serialization() {
+        #[derive(Serialize)]
+        struct WideDocument {
+            id: String,
+            wide: u128,
+        }
+        let document = WideDocument {
+            id: "good".to_string(),
+            wide: 18446744073709551616,
+        };
+        assert!(serde_json::to_value(&document).is_err());
+        assert!(serde_json::to_vec(&document).is_ok());
+        assert_eq!(
+            serde_json::to_vec(&document).unwrap(),
+            b"{\"id\":\"good\",\"wide\":18446744073709551616}".to_vec()
+        );
+    }
+
+    #[test]
+    fn test_is_valid_document_id() {
+        assert!(is_valid_document_id("test"));
+        assert!(is_valid_document_id("te-st_1"));
+        assert!(is_valid_document_id("a"));
+        assert!(is_valid_document_id(&"a".repeat(511)));
+        assert!(!is_valid_document_id(""));
+        assert!(!is_valid_document_id("te'st"));
+        assert!(!is_valid_document_id("a/b"));
+        assert!(!is_valid_document_id("a b"));
+        assert!(!is_valid_document_id("a.b"));
+        assert!(!is_valid_document_id("café"));
+        assert!(!is_valid_document_id(&"a".repeat(512)));
+    }
+
+    #[meilisearch_test]
+    async fn test_set_primary_key_failure_restores_cached_key(client: Client) -> Result<(), Error> {
+        let unreachable_client = Client::new("http://127.0.0.1:9", Some("masterKey")).unwrap();
+        let mut unreachable_index = unreachable_client.index("set_primary_key_unreachable");
+        unreachable_index.primary_key = Some("old_key".to_string());
+
+        let error = unreachable_index
+            .set_primary_key("new_key")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::HttpError(_)));
+        assert_eq!(unreachable_index.primary_key, Some("old_key".to_string()));
+
+        let uid = "set_primary_key_failure_restores_cached_key";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let mut index = client.index(uid);
+        index.primary_key = Some("old_key".to_string());
+        let task = index.set_primary_key("new_key").await?;
+        assert_eq!(index.primary_key, None);
+        let task = task.wait_for_completion(&client, None, None).await?;
+        assert!(task.is_success());
+        assert_eq!(
+            client.get_index(uid).await?.primary_key,
+            Some("new_key".to_string())
+        );
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            new_key: &'a str,
+        }
+
+        let error = index
+            .add_documents(&[KeyedDocument { new_key: "bad'" }], None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+        let task = index
+            .add_documents(&[KeyedDocument { new_key: "good" }], None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_metadata_lookup_failure_sends_unchanged() -> Result<(), Error> {
+        let unreachable_client = Client::new("http://127.0.0.1:9", Some("masterKey")).unwrap();
+        let unreachable_index = unreachable_client.index("metadata_lookup_failure");
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            id: &'a str,
+        }
+
+        let error = unreachable_index
+            .add_documents(&[KeyedDocument { id: "bad'" }], Some("id"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::HttpError(_)));
+
+        let mut cached_index = unreachable_client.index("metadata_lookup_failure");
+        cached_index.primary_key = Some("id".to_string());
+        let error = cached_index
+            .add_documents(&[KeyedDocument { id: "bad'" }], None)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::HttpError(_)));
+
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_set_primary_key_task_failure_keeps_server_key(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "set_primary_key_task_failure_keeps_server_key";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            sku: &'a str,
+            external_id: &'a str,
+        }
+
+        let mut index = client.index(uid);
+        index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "A1",
+                    external_id: "ok",
+                }],
+                Some("sku"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        let task = index.set_primary_key("external_id").await?;
+        let task = task.wait_for_completion(&client, None, None).await?;
+        assert!(task.is_failure());
+        assert_eq!(
+            client.get_index(uid).await?.primary_key,
+            Some("sku".to_string())
+        );
+
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "A2",
+                    external_id: "customer@example.com",
+                }],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_uses_server_primary_key(client: Client) -> Result<(), Error> {
+        let uid = "add_documents_uses_server_primary_key";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            external_id: &'a str,
+            sku: &'a str,
+        }
+
+        let index = client.index(uid);
+        assert_eq!(index.primary_key, None);
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    external_id: "supplier/42",
+                    sku: "good",
+                }],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_explicit_primary_key_mismatch_skips_validation(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "explicit_primary_key_uses_server_key";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            sku: &'a str,
+            external_id: &'a str,
+        }
+
+        let index = client.index(uid);
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "A1",
+                    external_id: "supplier/42",
+                }],
+                Some("external_id"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_failure());
+        let task = index
+            .add_or_update(
+                &[KeyedDocument {
+                    sku: "A2",
+                    external_id: "supplier/43",
+                }],
+                Some("external_id"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_failure());
+
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "A3",
+                    external_id: "ok",
+                }],
+                Some("sku"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_mismatch_invalid_server_key_skips_validation(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "mismatch_invalid_server_key_skips_validation";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            sku: &'a str,
+            external_id: &'a str,
+        }
+
+        let index = client.index(uid);
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "bad/",
+                    external_id: "A1",
+                }],
+                Some("external_id"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_failure());
+        let task = index
+            .add_or_update(
+                &[KeyedDocument {
+                    sku: "bad/",
+                    external_id: "A2",
+                }],
+                Some("external_id"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_failure());
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_pending_primary_key_change_not_rejected(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "pending_primary_key_change_not_rejected";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            sku: &'a str,
+            external_id: &'a str,
+        }
+
+        let mut index = client.index(uid);
+        let key_task = index.set_primary_key("external_id").await?;
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "bad/",
+                    external_id: "A1",
+                }],
+                Some("external_id"),
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        let key_task = key_task.wait_for_completion(&client, None, None).await?;
+        assert!(key_task.is_success());
+        assert_eq!(
+            client.get_index(uid).await?.primary_key,
+            Some("external_id".to_string())
+        );
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_stale_cached_key_after_index_recreate(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "stale_cached_key_after_index_recreate";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+        client
+            .create_index(uid, Some("sku"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct KeyedDocument<'a> {
+            sku: &'a str,
+            external_id: &'a str,
+        }
+
+        let index = client.get_index(uid).await?;
+        assert_eq!(index.primary_key, Some("sku".to_string()));
+
+        client
+            .delete_index(uid)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        client
+            .create_index(uid, Some("external_id"))
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+
+        let task = index
+            .add_documents(
+                &[KeyedDocument {
+                    sku: "supplier/42",
+                    external_id: "A1",
+                }],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_without_server_index_validates_inferred_key(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "add_documents_without_server_index";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let index = client.index(uid);
+        let error = index
+            .add_documents(
+                &[
+                    SimpleStruct {
+                        id: "test",
+                        value: 1,
+                    },
+                    SimpleStruct {
+                        id: "te'st",
+                        value: 2,
+                    },
+                ],
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+        assert!(client.get_index(uid).await.is_err());
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_without_server_index_valid_id_succeeds(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = "add_documents_without_server_index_valid_id";
+        if let Ok(task) = client.delete_index(uid).await {
+            let _ = task.wait_for_completion(&client, None, None).await;
+        }
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let index = client.index(uid);
+        let task = index
+            .add_documents(
+                &[SimpleStruct {
+                    id: "test",
+                    value: 1,
+                }],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+        assert_eq!(
+            client.get_index(uid).await?.primary_key,
+            Some("id".to_string())
+        );
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_in_batches_preflight_rejects_before_submission(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "batch_preflight_add_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let error = index
+            .add_documents_in_batches(
+                &[
+                    SimpleStruct {
+                        id: "good",
+                        value: 1,
+                    },
+                    SimpleStruct {
+                        id: "bad'",
+                        value: 2,
+                    },
+                    SimpleStruct {
+                        id: "later",
+                        value: 3,
+                    },
+                ],
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        let mut query = TasksSearchQuery::new(&index.client);
+        query.with_types(["documentAdditionOrUpdate"]);
+        let tasks = index.get_tasks_with(&query).await?;
+        assert!(tasks.results.is_empty());
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_update_documents_in_batches_preflight_rejects_before_submission(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "batch_preflight_update_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct<'a> {
+            id: &'a str,
+            value: usize,
+        }
+
+        let error = index
+            .update_documents_in_batches(
+                &[
+                    SimpleStruct {
+                        id: "good",
+                        value: 1,
+                    },
+                    SimpleStruct {
+                        id: "bad'",
+                        value: 2,
+                    },
+                    SimpleStruct {
+                        id: "later",
+                        value: 3,
+                    },
+                ],
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        let mut query = TasksSearchQuery::new(&index.client);
+        query.with_types(["documentAdditionOrUpdate"]);
+        let tasks = index.get_tasks_with(&query).await?;
+        assert!(tasks.results.is_empty());
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_in_batches_rejects_invalid_id_on_new_index(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "batch_rejects_invalid_id_new_index_add_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct {
+            id: String,
+            value: usize,
+        }
+
+        let mut documents: Vec<SimpleStruct> = (0..19)
+            .map(|i| SimpleStruct {
+                id: format!("good-{i}"),
+                value: i,
+            })
+            .collect();
+        documents.push(SimpleStruct {
+            id: "bad'".to_string(),
+            value: 19,
+        });
+
+        let error = index
+            .add_documents_in_batches(&documents, Some(1), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+        assert!(client.get_index(&uid).await.is_err());
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_update_documents_in_batches_rejects_invalid_id_on_new_index(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "batch_rejects_invalid_id_new_index_update_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct {
+            id: String,
+            value: usize,
+        }
+
+        let mut documents: Vec<SimpleStruct> = (0..19)
+            .map(|i| SimpleStruct {
+                id: format!("good-{i}"),
+                value: i,
+            })
+            .collect();
+        documents.push(SimpleStruct {
+            id: "bad'".to_string(),
+            value: 19,
+        });
+
+        let error = index
+            .update_documents_in_batches(&documents, Some(1), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+        assert!(client.get_index(&uid).await.is_err());
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_in_batches_validates_all_windows_before_submission(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "batch_validates_all_windows_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct SimpleStruct {
+            id: String,
+            value: usize,
+        }
+
+        let mut documents: Vec<SimpleStruct> = (0..2004)
+            .map(|i| SimpleStruct {
+                id: format!("good-{i}"),
+                value: i,
+            })
+            .collect();
+        documents.push(SimpleStruct {
+            id: "bad'".to_string(),
+            value: 2004,
+        });
+
+        let error = index
+            .add_documents_in_batches(&documents, Some(1000), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        let mut query = TasksSearchQuery::new(&index.client);
+        query.with_types(["documentAdditionOrUpdate"]);
+        let tasks = index.get_tasks_with(&query).await?;
+        assert!(tasks.results.is_empty());
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_in_batches_keeps_tasks_when_documents_change(
+        client: Client,
+    ) -> Result<(), Error> {
+        use serde::ser::{SerializeMap, Serializer};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static SERIALIZATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+        const VALID_SERIALIZATION_LIMIT: usize = 2;
+
+        struct ChangingDocument {
+            value: usize,
+        }
+
+        impl Serialize for ChangingDocument {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let count = SERIALIZATION_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+                let id = if count <= VALID_SERIALIZATION_LIMIT {
+                    format!("good-{}", self.value)
+                } else {
+                    "bad'".to_string()
+                };
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("id", &id)?;
+                map.serialize_entry("value", &self.value)?;
+                map.end()
+            }
+        }
+
+        let uid = format!(
+            "batch_keeps_tasks_when_documents_change_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let index = client.index(&uid);
+
+        let documents = [ChangingDocument { value: 1 }, ChangingDocument { value: 2 }];
+        let tasks = index
+            .add_documents_in_batches(&documents, Some(1), None)
+            .await?;
+        assert_eq!(tasks.len(), 2);
+        for task in tasks {
+            let task = task.wait_for_completion(&client, None, None).await?;
+            assert!(task.is_success());
+        }
+        assert_eq!(index.get_stats().await?.number_of_documents, 2);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_submits_validated_serialization(
+        client: Client,
+    ) -> Result<(), Error> {
+        use serde::ser::{SerializeMap, Serializer};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static SERIALIZATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+        struct ChangingDocument {
+            value: usize,
+        }
+
+        impl Serialize for ChangingDocument {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let count = SERIALIZATION_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+                let id = if count == 1 {
+                    format!("good-{}", self.value)
+                } else {
+                    "bad'".to_string()
+                };
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("id", &id)?;
+                map.serialize_entry("value", &self.value)?;
+                map.end()
+            }
+        }
+
+        let uid = format!(
+            "submits_validated_serialization_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let index = client.index(&uid);
+
+        let task = index
+            .add_documents(&[ChangingDocument { value: 1 }], None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_with_wide_integer_and_invalid_document_id(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "wide_integer_invalid_document_id_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct WideDocument<'a> {
+            id: &'a str,
+            wide: u128,
+        }
+
+        let error = index
+            .add_documents(
+                &[WideDocument {
+                    id: "bad'",
+                    wide: 18446744073709551616,
+                }],
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_with_wide_integer_and_valid_document_id(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "wide_integer_valid_document_id_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct WideDocument<'a> {
+            id: &'a str,
+            wide: u128,
+        }
+
+        let task = index
+            .add_documents(
+                &[WideDocument {
+                    id: "good",
+                    wide: 18446744073709551616,
+                }],
+                None,
+            )
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        assert!(task.is_success());
+        assert_eq!(index.get_stats().await?.number_of_documents, 1);
+
+        index.delete().await?;
+        Ok(())
+    }
+
+    #[meilisearch_test]
+    async fn test_add_documents_in_batches_wide_integer_does_not_skip_windows(
+        client: Client,
+    ) -> Result<(), Error> {
+        let uid = format!(
+            "wide_integer_does_not_skip_windows_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        client
+            .create_index(&uid, None)
+            .await?
+            .wait_for_completion(&client, None, None)
+            .await?;
+        let index = client.index(&uid);
+
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct WideDocument<'a> {
+            id: &'a str,
+            wide: u128,
+        }
+
+        let error = index
+            .add_documents_in_batches(
+                &[
+                    WideDocument {
+                        id: "good",
+                        wide: 18446744073709551616,
+                    },
+                    WideDocument {
+                        id: "bad'",
+                        wide: 18446744073709551616,
+                    },
+                ],
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Meilisearch(MeilisearchError {
+                error_code: crate::errors::ErrorCode::InvalidDocumentId,
+                error_type: crate::errors::ErrorType::InvalidRequest,
+                ..
+            })
+        ));
+
+        let mut query = TasksSearchQuery::new(&index.client);
+        query.with_types(["documentAdditionOrUpdate"]);
+        let tasks = index.get_tasks_with(&query).await?;
+        assert!(tasks.results.is_empty());
+        assert_eq!(index.get_stats().await?.number_of_documents, 0);
+
+        index.delete().await?;
         Ok(())
     }
 }
