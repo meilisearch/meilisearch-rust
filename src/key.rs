@@ -165,7 +165,9 @@ impl AsRef<Key> for Key {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyUpdater {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing)]
     pub key: String,
@@ -727,4 +729,27 @@ pub struct KeysResults {
     pub results: Vec<Key>,
     pub limit: u32,
     pub offset: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn key_updater_only_sends_the_fields_that_are_set() {
+        let mut updater = KeyUpdater::new("key");
+        updater.with_name("new name");
+        assert_eq!(
+            serde_json::to_value(&updater).unwrap(),
+            json!({ "name": "new name" })
+        );
+
+        let mut updater = KeyUpdater::new("key");
+        updater.with_description("new description");
+        assert_eq!(
+            serde_json::to_value(&updater).unwrap(),
+            json!({ "description": "new description" })
+        );
+    }
 }
