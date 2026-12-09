@@ -1,7 +1,12 @@
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::{client::Client, errors::Error, request::HttpClient};
+use crate::{
+    client::Client,
+    errors::Error,
+    request::{HttpClient, Method},
+};
 
 /// Represents a [meilisearch key](https://www.meilisearch.com/docs/reference/api/keys#returned-fields).
 ///
@@ -114,17 +119,18 @@ impl Key {
     /// # });
     /// ```
     pub async fn update<Http: HttpClient>(&self, client: &Client<Http>) -> Result<Key, Error> {
-        // only send description and name
-        let mut key_update = KeyUpdater::new(self);
-
-        if let Some(ref description) = self.description {
-            key_update.with_description(description);
-        }
-        if let Some(ref name) = self.name {
-            key_update.with_name(name);
-        }
-
-        key_update.execute(client).await
+        // only send description and name, a `None` is sent as `null` so it removes the value
+        client
+            .http_client
+            .request::<(), _, Key>(
+                &format!("{}/keys/{}", client.host, self.key),
+                Method::Patch {
+                    body: json!({ "description": self.description, "name": self.name }),
+                    query: (),
+                },
+                200,
+            )
+            .await
     }
 
     /// Delete the [Key].
