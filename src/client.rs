@@ -1952,6 +1952,25 @@ mod tests {
     }
 
     #[meilisearch_test]
+    async fn test_update_key_removes_description(client: Client, description: String) {
+        let mut key = KeyBuilder::new();
+        key.with_name("test_update_key_removes_description");
+        key.with_description(&description);
+        let mut key = client.create_key(key).await.unwrap();
+
+        key.description = None;
+        let key = key.update(&client).await.unwrap();
+
+        assert_eq!(key.description, None);
+        assert_eq!(
+            key.name.as_deref(),
+            Some("test_update_key_removes_description")
+        );
+
+        client.delete_key(key).await.unwrap();
+    }
+
+    #[meilisearch_test]
     async fn test_get_index(client: Client, index_uid: String) -> Result<(), Error> {
         let task = client.create_index(&index_uid, None).await?;
         let index = client
