@@ -314,7 +314,11 @@ pub struct SearchQuery<'a, Http: HttpClient> {
     /// to `None` removes only the borrowed rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<&'a [&'a str]>,
-    #[serde(rename = "sort", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "sort",
+        getter = "Self::owned_sort_for_serialization",
+        skip_serializing_if = "Option::is_none"
+    )]
     owned_sort: Option<Vec<String>>,
     /// Attributes to perform the search on.
     ///
@@ -443,16 +447,7 @@ pub struct SearchQuery<'a, Http: HttpClient> {
 
 impl<Http: HttpClient> Serialize for SearchQuery<'_, Http> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.sort.is_some() && self.owned_sort.is_some() {
-            // Keep direct writes to the public sort field working.
-            let query = Self {
-                owned_sort: None,
-                ..self.clone()
-            };
-            Self::serialize(&query, serializer)
-        } else {
-            Self::serialize(self, serializer)
-        }
+        Self::serialize(self, serializer)
     }
 }
 
@@ -618,6 +613,15 @@ impl<'a, Http: HttpClient> SearchQuery<'a, Http> {
     ) -> &'b mut SearchQuery<'a, Http> {
         self.facets = Some(facets);
         self
+    }
+
+    // Direct writes to the public field take precedence in both serialization paths.
+    fn owned_sort_for_serialization(&self) -> &Option<Vec<String>> {
+        if self.sort.is_some() {
+            &None
+        } else {
+            &self.owned_sort
+        }
     }
 
     pub fn with_sort<'b>(&'b mut self, sort: &'a [&'a str]) -> &'b mut SearchQuery<'a, Http> {
@@ -1752,6 +1756,12 @@ pub(crate) mod tests {
 
         query.with_sort_iter(["rating:desc"]);
         query.sort = Some(&["title:asc"]);
+        let mut output = Vec::new();
+        SearchQuery::serialize(&query, &mut serde_json::Serializer::new(&mut output)).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            r#"{"sort":["title:asc"]}"#
+        );
         assert_eq!(
             serde_json::to_string(&query).unwrap(),
             r#"{"sort":["title:asc"]}"#
