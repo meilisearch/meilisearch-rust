@@ -59,20 +59,20 @@ date_guide_sort_1: |-
   let results: SearchResults<Game> = client
     .index("games")
     .search()
-    .with_sort(["release_timestamp:desc"])
+    .with_sort(&["release_timestamp:desc"])
     .execute()
     .await
     .unwrap();
 delete_tasks_1: |-
   let mut query = tasks::TasksDeleteQuery::new(&client);
-  query.with_uids([1, 2]);
+  query.with_uids(&[1, 2]);
 
   let res = client.delete_tasks_with(&query).await.unwrap();
 cancel_tasks_1: |-
   let mut query = tasks::TasksCancelQuery::new(&client);
-  query.with_uids([1, 2]);
+  query.with_uids(&[1, 2]);
 
-  let res = client.cancel_task_with(&query).await.unwrap();
+  let res = client.cancel_tasks_with(&query).await.unwrap();
 get_one_index_1: |-
   let movies: Index = client
     .get_index("movies")
@@ -90,7 +90,7 @@ create_an_index_1: |-
     .unwrap();
 update_an_index_1: |-
   let task = IndexUpdater::new("movies", &client)
-    .with_primary_key("movie_review_id")
+    .with_primary_key("id")
     .execute()
     .await
     .unwrap();
@@ -100,18 +100,19 @@ delete_an_index_1: |-
     .await
     .unwrap();
 swap_indexes_1: |-
-  client.swap_indexes([
-    &SwapIndexes {
-      indexes: (
-          "indexA".to_string(),
-          "indexB".to_string(),
-      ),
-    }, &SwapIndexes {
-      indexes: (
-          "indexX".to_string(),
-          "indexY".to_string(),
-      ),
-  }])
+  let task: TaskInfo = client
+    .swap_indexes([
+      &SwapIndexes {
+        indexes: ("indexA".to_string(), "indexB".to_string()),
+        rename: None,
+      },
+      &SwapIndexes {
+        indexes: ("indexX".to_string(), "indexY".to_string()),
+        rename: None,
+      },
+    ])
+    .await
+    .unwrap();
 get_one_document_1: |-
   let index = client
     .index("movies");
@@ -122,19 +123,19 @@ get_one_document_1: |-
     .unwrap();
 get_documents_1: |-
   let index = client.index("movies");
-  let documents: DocumentsResults = DocumentsQuery::new(&index)
+  let documents: DocumentsResults<Movie> = DocumentsQuery::new(&index)
     .with_filter("genres = action")
     .with_limit(2)
-    .execute::<Movies>()
+    .execute()
     .await
     .unwrap();
 get_documents_post_1: |-
   let index = client.index("books");
-  let documents: DocumentsResults = DocumentsQuery::new(&index)
+  let documents: DocumentsResults<Book> = DocumentsQuery::new(&index)
     .with_filter("(rating > 3 AND (genres = Adventure OR genres = Fiction)) AND language = English")
     .with_fields(["title", "genres", "rating", "language"])
-    .with_limit(2)
-    .execute::<Movies>()
+    .with_limit(3)
+    .execute()
     .await
     .unwrap();
 add_or_replace_documents_1: |-
@@ -191,9 +192,11 @@ delete_documents_by_batch_1: |-
     .unwrap();
 delete_documents_by_filter_1: |-
   let index = client.index("movies");
-  let task = DocumentDeletionQuery::new(&index)
-    .with_filter("genres = action OR genres = adventure")
-    .execute()
+  let task: TaskInfo = index
+    .delete_documents_with(
+      DocumentDeletionQuery::new(&index)
+        .with_filter("genres = action OR genres = adventure"),
+    )
     .await
     .unwrap();
 search_post_1: |-
@@ -210,42 +213,43 @@ get_all_tasks_1: |-
     .await
     .unwrap();
 get_all_tasks_paginating_1: |-
-  let mut query = TasksSearchQuery::new(&client)
-      .with_limit(2)
-      .with_from(10)
-      .execute()
-      .await
-      .unwrap();
+  let tasks: TasksResults = TasksSearchQuery::new(&client)
+    .with_limit(2)
+    .with_from(10)
+    .execute()
+    .await
+    .unwrap();
 get_all_tasks_paginating_2: |-
-  let mut query = TasksSearchQuery::new(&client)
-      .with_limit(2)
-      .from(8)
-      .execute()
-      .await
-      .unwrap();
+  let tasks: TasksResults = TasksSearchQuery::new(&client)
+    .with_limit(2)
+    .with_from(8)
+    .execute()
+    .await
+    .unwrap();
 get_task_1: |-
-  let task: Task = client
-    .get_task(1)
+  let tasks: TasksResults = TasksSearchQuery::new(&client)
+    .with_uids(&[1])
+    .execute()
     .await
     .unwrap();
 async_guide_multiple_filters_1: |-
-  let mut query = TasksQuery::new(&client);
+  let mut query = TasksSearchQuery::new(&client);
   let tasks = query
     .with_index_uids(["movies"])
-    .with_types(["documentAdditionOrUpdate","documentDeletion"])
+    .with_types(["documentAdditionOrUpdate", "documentDeletion"])
     .with_statuses(["processing"])
     .execute()
     .await
     .unwrap();
 async_guide_filter_by_statuses_1: |-
-  let mut query = TasksQuery::new(&client);
+  let mut query = TasksSearchQuery::new(&client);
   let tasks = query
     .with_statuses(["failed"])
     .execute()
     .await
     .unwrap();
 async_guide_filter_by_statuses_2: |-
-  let mut query = TasksQuery::new(&client);
+  let mut query = TasksSearchQuery::new(&client);
   let tasks = query
     .with_statuses(["failed", "canceled"])
     .execute()
@@ -257,21 +261,18 @@ get_settings_1: |-
     .get_settings()
     .await
     .unwrap();
-# Cannot be updated until API faceting and pagination are added
 update_settings_1: |-
   let mut synonyms = std::collections::HashMap::new();
   synonyms.insert(String::from("wolverine"), vec!["xmen", "logan"]);
   synonyms.insert(String::from("logan"), vec!["wolverine"]);
 
-  let min_word_size_for_typos = MinWordSizeForTypos {
-    one_typo: Some(4),
-    two_typos; Some(12)
-  }
   let typo_tolerance = TypoToleranceSettings {
-    enabled: Some(true),
+    min_word_size_for_typos: Some(MinWordSizeForTypos {
+      one_typo: Some(8),
+      two_typos: Some(10),
+    }),
     disable_on_attributes: Some(vec!["title".to_string()]),
-    disable_on_words: Some(vec![])
-    min_word_size_for_typos: Some(min_word_size_for_typos),
+    ..TypoToleranceSettings::default()
   };
 
   let settings = Settings::new()
@@ -279,8 +280,9 @@ update_settings_1: |-
       "words",
       "typo",
       "proximity",
-      "attribute",
+      "attributeRank",
       "sort",
+      "wordPosition",
       "exactness",
       "release_date:desc",
       "rank:desc"
@@ -308,6 +310,8 @@ update_settings_1: |-
     ])
     .with_synonyms(synonyms)
     .with_typo_tolerance(typo_tolerance)
+    .with_pagination(PaginationSetting { max_total_hits: 5000 })
+    .with_max_values_per_facet(200)
     .with_search_cutoff(150);
 
   let task: TaskInfo = client
@@ -372,10 +376,12 @@ get_typo_tolerance_1: |-
     .unwrap();
 update_typo_tolerance_1: |-
   let typo_tolerance = TypoToleranceSettings {
-    enabled: Some(false),
-    disable_on_attributes: None,
-    disable_on_words: None,
-    min_word_size_for_typos: None,
+    min_word_size_for_typos: Some(MinWordSizeForTypos {
+      one_typo: Some(4),
+      two_typos: Some(10),
+    }),
+    disable_on_attributes: Some(vec!["title".to_string()]),
+    ..TypoToleranceSettings::default()
   };
 
   let task: TaskInfo = client
@@ -430,8 +436,9 @@ update_ranking_rules_1: |-
     "words",
     "typo",
     "proximity",
-    "attribute",
+    "attributeRank",
     "sort",
+    "wordPosition",
     "exactness",
     "release_date:asc",
     "rank:desc",
@@ -504,15 +511,13 @@ update_filterable_attributes_1: |-
     FilterFeatureModes,
   };
 
-  // Mixed legacy + new syntax
   let filterable_attributes: Vec<FilterableAttribute> = vec![
-    // legacy: plain attribute name
-    "author".into(),
-    // new syntax: settings object
+    "genres".into(),
+    "director".into(),
     FilterableAttribute::Settings(FilterableAttributesSettings {
-      attribute_patterns: vec!["genre".to_string()],
+      attribute_patterns: vec!["*_ratings".to_string()],
       features: FilterFeatures {
-        facet_search: true,
+        facet_search: false,
         filter: FilterFeatureModes { equality: true, comparison: false },
       },
     }),
@@ -581,56 +586,56 @@ reset_faceting_settings_1: |-
     .await
     .unwrap();
 get_separator_tokens_1: |-
-  let task: TaskInfo = client
-    .index('articles')
+  let separator_tokens: Vec<String> = client
+    .index("articles")
     .get_separator_tokens()
     .await
     .unwrap();
 update_separator_tokens_1: |-
   let task: TaskInfo = client
-    .index('articles')
-    .set_separator_tokens(&vec!['|'.to_string(), '&hellip;'.to_string()])
+    .index("articles")
+    .set_separator_tokens(&vec!["|".to_string(), "&hellip;".to_string()])
     .await
     .unwrap();
 reset_separator_tokens_1: |-
   let task: TaskInfo = client
-    .index('articles')
+    .index("articles")
     .reset_separator_tokens()
     .await
     .unwrap();
 get_non_separator_tokens_1: |-
-  let task: TaskInfo = client
-    .index('articles')
+  let non_separator_tokens: Vec<String> = client
+    .index("articles")
     .get_non_separator_tokens()
     .await
     .unwrap();
 update_non_separator_tokens_1: |-
   let task: TaskInfo = client
-    .index('articles')
-    .set_non_separator_tokens(&vec!['@'.to_string(), '#'.to_string()])
+    .index("articles")
+    .set_non_separator_tokens(&vec!["@".to_string(), "#".to_string()])
     .await
     .unwrap();
 reset_non_separator_tokens_1: |-
   let task: TaskInfo = client
-    .index('articles')
+    .index("articles")
     .reset_non_separator_tokens()
     .await
     .unwrap();
 get_dictionary_1: |-
-  let task: TaskInfo = client
-    .index('books')
+  let dictionary: Vec<String> = client
+    .index("books")
     .get_dictionary()
     .await
     .unwrap();
 update_dictionary_1: |-
   let task: TaskInfo = client
-    .index('books')
-    .set_dictionary(['J. R. R.', 'W. E. B.'])
+    .index("books")
+    .set_dictionary(["J. R. R.", "W. E. B."])
     .await
     .unwrap();
 reset_dictionary_1: |-
   let task: TaskInfo = client
-    .index('books')
+    .index("books")
     .reset_dictionary()
     .await
     .unwrap();
@@ -663,16 +668,19 @@ get_network_1: |-
     .unwrap();
 update_network_1: |-
   let mut remotes = std::collections::HashMap::new();
-  remotes.insert(String::from("ms-01"), Some(meilisearch_sdk::network::RemoteConfig {
-    url: "https://ms-01.enterprise.meilisearch.com".to_string(),
-    search_api_key: "SEARCH_API_KEY".to_string(),
-    write_api_key: Some("WRITE_API_KEY".to_string()),
+  remotes.insert(String::from("ms-00"), Some(meilisearch_sdk::network::RemoteConfig {
+    url: "http://INSTANCE_URL".to_string(),
+    search_api_key: "INSTANCE_API_KEY".to_string(),
+    write_api_key: None,
   }));
-  // Remove ms-00 from the topology
-  remotes.insert(String::from("ms-00"), None);
+  remotes.insert(String::from("ms-01"), Some(meilisearch_sdk::network::RemoteConfig {
+    url: "http://ANOTHER_INSTANCE_URL".to_string(),
+    search_api_key: "ANOTHER_INSTANCE_API_KEY".to_string(),
+    write_api_key: None,
+  }));
 
   let update = meilisearch_sdk::network::NetworkUpdate {
-    leader: Some("ms-01".to_string()),
+    self_name: Some("ms-00".to_string()),
     remotes: Some(remotes),
     ..meilisearch_sdk::network::NetworkUpdate::default()
   };
@@ -745,9 +753,7 @@ filtering_guide_nested_1: |-
 typo_tolerance_guide_1: |-
   let typo_tolerance = TypoToleranceSettings {
     enabled: Some(false),
-    disable_on_attributes: None,
-    disable_on_words: None,
-    min_word_size_for_typos: None,
+    ..TypoToleranceSettings::default()
   };
 
   let task: TaskInfo = client
@@ -756,31 +762,20 @@ typo_tolerance_guide_1: |-
     .await
     .unwrap();
 typo_tolerance_guide_2: |-
-  let min_word_size_for_typos = MinWordSizeForTypos {
-    one_typo: Some(5),
-    two_typos: Some(12)
-  }
   let typo_tolerance = TypoToleranceSettings {
-    enabled: Some(true),
     disable_on_attributes: Some(vec!["title".to_string()]),
-    disable_on_words: None,
-    min_word_size_for_typos: None,
+    ..TypoToleranceSettings::default()
   };
+
   let task: TaskInfo = client
     .index("movies")
     .set_typo_tolerance(&typo_tolerance)
     .await
     .unwrap();
 typo_tolerance_guide_3: |-
-  let min_word_size_for_typos = MinWordSizeForTypos {
-    one_typo: Some(5),
-    two_typos: Some(12)
-  }
   let typo_tolerance = TypoToleranceSettings {
-    enabled: Some(true),
-    disable_on_attributes: None,
     disable_on_words: Some(vec!["shrek".to_string()]),
-    min_word_size_for_typos: Some(min_word_size_for_typos),
+    ..TypoToleranceSettings::default()
   };
 
   let task: TaskInfo = client
@@ -789,15 +784,12 @@ typo_tolerance_guide_3: |-
     .await
     .unwrap();
 typo_tolerance_guide_4: |-
-  let min_word_size_for_typos = MinWordSizeForTypos {
-    one_typo: Some(4),
-    two_typos: Some(12)
-  };
   let typo_tolerance = TypoToleranceSettings {
-    enabled: Some(true),
-    disable_on_attributes: Some(vec![]),
-    disable_on_words: Some(vec!["title".to_string()]),
-    min_word_size_for_typos: Some(min_word_size_for_typos),
+    min_word_size_for_typos: Some(MinWordSizeForTypos {
+      one_typo: Some(4),
+      two_typos: Some(10),
+    }),
+    ..TypoToleranceSettings::default()
   };
 
   let task: TaskInfo = client
@@ -814,10 +806,14 @@ add_movies_json_1: |-
   };
   use serde::{Serialize, Deserialize};
   use std::{io::prelude::*, fs::File};
-  use futures::executor::block_on;
 
-  fn main() { block_on(async move {
-    let client = Client::new("MEILISEARCH_URL", Some("masterKey"));
+  #[tokio::main]
+  async fn main() {
+    let client = Client::new(
+      "MEILISEARCH_URL",
+      Some("masterKey"),
+    )
+    .unwrap();
 
     // reading and parsing the file
     let mut file = File::open("movies.json")
@@ -835,7 +831,7 @@ add_movies_json_1: |-
       .add_documents(&movies_docs, None)
       .await
       .unwrap();
-  })}
+  }
 primary_field_guide_update_document_primary_key: |-
   let task = IndexUpdater::new("books", &client)
     .with_primary_key("title")
@@ -874,8 +870,8 @@ getting_started_add_documents: |-
   // In your .toml file:
     [dependencies]
     meilisearch-sdk = "0.33.0"
-    # futures: because we want to block on futures
-    futures = "0.3"
+    # tokio: async runtime required by the Meilisearch SDK
+    tokio = { version = "1", features = ["full"] }
     # serde: required if you are going to use documents
     serde = { version="1.0",   features = ["derive"] }
     # serde_json: required in some parts of this guide
@@ -912,10 +908,14 @@ getting_started_add_documents: |-
   };
   use serde::{Serialize, Deserialize};
   use std::{io::prelude::*, fs::File};
-  use futures::executor::block_on;
 
-  fn main() { block_on(async move {
-    let client = Client::new("MEILISEARCH_URL", Some("aSampleMasterKey"));
+  #[tokio::main]
+  async fn main() {
+    let client = Client::new(
+      "MEILISEARCH_URL",
+      Some("aSampleMasterKey"),
+    )
+    .unwrap();
 
     // Reading and parsing the file
     let mut file = File::open("movies.json")
@@ -933,10 +933,10 @@ getting_started_add_documents: |-
       .add_documents(&movies_docs, None)
       .await
       .unwrap();
-  })}
+  }
 getting_started_search: |-
   // You can build a `SearchQuery` and execute it later:
-  let query: SearchQuery = SearchQuery::new(&movies)
+  let query = SearchQuery::new(&movies)
     .with_query("botman")
     .build();
 
@@ -962,19 +962,20 @@ getting_started_search: |-
     .await
     .unwrap();
 getting_started_check_task_status: |-
-  client
-    .get_task(0)
+  let tasks: TasksResults = TasksSearchQuery::new(&client)
+    .with_uids(&[0])
+    .execute()
     .await
     .unwrap();
 filtering_update_settings_1: |-
   let task: TaskInfo = client
-    .index("movies")
-    .set_filterable_attributes(["director", "genres"])
+    .index("movie_ratings")
+    .set_filterable_attributes(["genres", "director", "release_date", "ratings"])
     .await
     .unwrap();
 faceted_search_update_settings_1: |-
   let task: TaskInfo = client
-    .index("movie_ratings")
+    .index("books")
     .set_filterable_attributes(&["genres", "rating", "language"])
     .await
     .unwrap();
@@ -1009,7 +1010,8 @@ sorting_guide_update_ranking_rules_1: |-
     "sort",
     "typo",
     "proximity",
-    "attribute",
+    "attributeRank",
+    "wordPosition",
     "exactness"
   ];
 
@@ -1019,7 +1021,7 @@ sorting_guide_update_ranking_rules_1: |-
     .await
     .unwrap();
 sorting_guide_sort_parameter_1: |-
-  let results: SearchResults<Books> = client
+  let results: SearchResults<Book> = client
     .index("books")
     .search()
     .with_query("science fiction")
@@ -1028,7 +1030,7 @@ sorting_guide_sort_parameter_1: |-
     .await
     .unwrap();
 sorting_guide_sort_parameter_2: |-
-  let results: SearchResults<Books> = client
+  let results: SearchResults<Book> = client
     .index("books")
     .search()
     .with_query("butler")
@@ -1037,7 +1039,7 @@ sorting_guide_sort_parameter_2: |-
     .await
     .unwrap();
 sorting_guide_sort_nested_1: |-
-  let results: SearchResults<Books> = client
+  let results: SearchResults<Book> = client
     .index("books")
     .search()
     .with_query("science fiction")
@@ -1134,7 +1136,7 @@ get_all_keys_1: |-
 create_a_key_1: |-
   let mut key_options = KeyBuilder::new();
   key_options
-    .with_name("Add documents: Products API key")
+    .with_description("Add documents: Products API key")
     .with_action(Action::DocumentsAdd)
     .with_expires_at(time::macros::datetime!(2042 - 04 - 02 00:42:42 UTC))
     .with_index("products");
@@ -1160,24 +1162,25 @@ delete_a_key_1: |-
     .unwrap();
   client
     .delete_key(&key)
-    .await?;
-authorization_header_1:
-  let client = Client::new("MEILISEARCH_URL", Some("MASTER_KEY"));
+    .await
+    .unwrap();
+authorization_header_1: |-
+  let client = Client::new("MEILISEARCH_URL", Some("MASTER_KEY")).unwrap();
   let keys = client
-  .get_keys()
-  .await
-  .unwrap();
+    .get_keys()
+    .await
+    .unwrap();
 tenant_token_guide_generate_sdk_1: |-
   let api_key = "B5KdX2MY2jV6EXfUs6scSfmC...";
   let api_key_uid = "6062abda-a5aa-4414-ac91-ecd7944c0f8d";
-  let expires_at = time::macros::datetime!(2025 - 12 - 20 00:00:00 UTC);
+  let expires_at = time::macros::datetime!(2030 - 12 - 20 00:00:00 UTC);
   let search_rules = json!({ "patient_medical_records": { "filter": "user_id = 1" } });
 
   let token = client
-    .generate_tenant_token(api_key_uid, search_rules, api_key, expires_at)
+    .generate_tenant_token(api_key_uid.to_string(), search_rules, Some(api_key), Some(expires_at))
     .unwrap();
 tenant_token_guide_search_sdk_1: |-
-  let front_end_client = Client::new("MEILISEARCH_URL", Some(token));
+  let front_end_client = Client::new("MEILISEARCH_URL", Some(token)).unwrap();
   let results: SearchResults<Patient> = front_end_client
     .index("patient_medical_records")
     .search()
@@ -1210,16 +1213,16 @@ multi_search_1: |-
       .await
       .unwrap();
 get_experimental_features_1: |-
-  let client = Client::new("MEILISEARCH_URL", Some("apiKey"));
+  let client = Client::new("MEILISEARCH_URL", Some("apiKey")).unwrap();
   let features = ExperimentalFeatures::new(&client);
   let res = features
     .get()
     .await
     .unwrap();
 update_experimental_features_1: |-
-  let client = Client::new("MEILISEARCH_URL", Some("apiKey"));
-  let features = ExperimentalFeatures::new(&client);
-  features.set_metrics(true)
+  let client = Client::new("MEILISEARCH_URL", Some("apiKey")).unwrap();
+  let mut features = ExperimentalFeatures::new(&client);
+  features.set_metrics(true);
   let res = features
     .update()
     .await
@@ -1306,7 +1309,7 @@ facet_search_3: |-
     .await
     .unwrap();
 get_search_cutoff_1: |-
-  let search_cutoff_ms: String = client
+  let search_cutoff_ms: Option<u64> = client
     .index("movies")
     .get_search_cutoff_ms()
     .await
@@ -1331,13 +1334,11 @@ create_snapshot_1: |-
 distinct_attribute_guide_filterable_1: |-
   let task: TaskInfo = client
     .index("products")
-    .settings()
     .set_filterable_attributes(["product_id", "sku", "url"])
-    .execute()
     .await
     .unwrap();
 distinct_attribute_guide_distinct_parameter_1: |-
-  let res = client
+  let results: SearchResults<serde_json::Value> = client
     .index("products")
     .search()
     .with_query("white shirt")
@@ -1347,34 +1348,35 @@ distinct_attribute_guide_distinct_parameter_1: |-
     .unwrap();
 get_localized_attribute_settings_1: |-
   let localized_attributes: Option<Vec<LocalizedAttributes>> = client
-    .index("books")
+    .index("INDEX_NAME")
     .get_localized_attributes()
     .await
     .unwrap();
 update_localized_attribute_settings_1: |-
   let localized_attributes = vec![LocalizedAttributes {
-      locales: vec!["jpn".to_string()],
-      attribute_patterns: vec!["*_ja".to_string()],
+    locales: vec!["jpn".to_string()],
+    attribute_patterns: vec!["*_ja".to_string()],
   }];
+
   let task: TaskInfo = client
-    .index("books")
-    .set_localized_attributes(&localizced_attributes)
+    .index("INDEX_NAME")
+    .set_localized_attributes(&localized_attributes)
     .await
     .unwrap();
 reset_localized_attribute_settings_1: |-
   let task: TaskInfo = client
-    .index("books")
+    .index("INDEX_NAME")
     .reset_localized_attributes()
     .await
     .unwrap();
 basic_security_tutorial_admin_1: |-
-  let client = Client::new("MEILISEARCH_URL", Some("DEFAULT_ADMIN_API_KEY"));
+  let client = Client::new("MEILISEARCH_URL", Some("DEFAULT_ADMIN_API_KEY")).unwrap();
   let task = client
     .create_index("medical_records", Some("id"))
     .await
     .unwrap();
 basic_security_tutorial_search_1: |-
-  let client = Client::new("MEILISEARCH_URL", Some("DEFAULT_SEARCH_API_KEY"));
+  let client = Client::new("MEILISEARCH_URL", Some("DEFAULT_SEARCH_API_KEY")).unwrap();
   let index = client.index("medical_records");
   index
     .search()
@@ -1387,13 +1389,13 @@ get_embedders_1: |-
 reset_embedders_1: |-
   index.reset_embedders().await.unwrap();
 get_similar_post_1: |-
-  let results = index
+  let results: SimilarResults<serde_json::Value> = index
     .similar_search("TARGET_DOCUMENT_ID", "EMBEDDER_NAME")
     .execute()
     .await
     .unwrap();
 search_parameter_guide_vector_1: |-
-  let results = index
+  let results: SearchResults<serde_json::Value> = index
     .search()
     .with_vector(&[0.0, 1.0, 2.0])
     .with_hybrid("EMBEDDER_NAME", 1.0)
@@ -1434,3 +1436,1970 @@ webhooks_patch_1: |-
     .unwrap();
 webhooks_delete_1: |-
   client.delete_webhook("WEBHOOK_UUID").await.unwrap();
+add_and_update_documents_1: |-
+  let documents = vec![
+    json!({ "id": 1, "title": "Movie One" }),
+    json!({ "id": 2, "title": "Movie Two" }),
+    json!({ "id": 3, "title": "Movie Three" }),
+  ];
+  let task: TaskInfo = client
+    .index("movies")
+    .add_documents(&documents, None)
+    .await
+    .unwrap();
+add_and_update_documents_3: |-
+  let index = client.index("movies");
+  let documents: DocumentsResults<serde_json::Value> = DocumentsQuery::new(&index)
+    .with_ids(["id1", "id2", "id3"])
+    .execute()
+    .await
+    .unwrap();
+add_or_replace_documents_csv_1: |-
+  let file = File::open("movies.csv").unwrap();
+  let task: TaskInfo = client
+    .index("movies")
+    .add_documents_csv(futures::io::AllowStdIo::new(file), None)
+    .await
+    .unwrap();
+add_or_replace_documents_ndjson_1: |-
+  let file = File::open("movies.ndjson").unwrap();
+  let task: TaskInfo = client
+    .index("movies")
+    .add_documents_ndjson(futures::io::AllowStdIo::new(file), None)
+    .await
+    .unwrap();
+ai_search_getting_started_embedders_1: |-
+  let embedders = HashMap::from([(
+    String::from("products-openai"),
+    Embedder {
+      source: EmbedderSource::OpenAi,
+      api_key: Some(String::from("OPEN_AI_API_KEY")),
+      model: Some(String::from("text-embedding-3-small")),
+      document_template: Some(String::from("An object used in a kitchen named '{{doc.name}}'")),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("kitchenware")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+ai_search_getting_started_search_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("kitchenware")
+    .search()
+    .with_query("kitchen utensils made of wood")
+    .with_hybrid("products-openai", 0.5)
+    .execute()
+    .await
+    .unwrap();
+ai_search_user_embeddings_documents_1: |-
+  let documents = vec![
+    json!({ "id": 0, "_vectors": { "EMBEDDER_NAME": [0, 0.8, -0.2] }, "text": "frying pan" }),
+    json!({ "id": 1, "_vectors": { "EMBEDDER_NAME": [1, -0.2, 0] }, "text": "baking dish" }),
+  ];
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .add_documents(&documents, None)
+    .await
+    .unwrap();
+ai_search_user_embeddings_search_vector_filter_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("INDEX_NAME")
+    .search()
+    .with_vector(&[0.0, 1.0, 2.0])
+    .with_filter("price < 10")
+    .with_sort(&["price:asc"])
+    .with_hybrid("EMBEDDER_NAME", 0.5)
+    .execute()
+    .await
+    .unwrap();
+attributes_to_search_on_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("adventure")
+    .with_attributes_to_search_on(&["title"])
+    .execute()
+    .await
+    .unwrap();
+basic_search_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("galaxy")
+    .execute()
+    .await
+    .unwrap();
+basic_search_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("galxy")
+    .execute()
+    .await
+    .unwrap();
+basic_search_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("dark knight")
+    .execute()
+    .await
+    .unwrap();
+basic_search_4: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("action")
+    .with_limit(5)
+    .with_offset(10)
+    .execute()
+    .await
+    .unwrap();
+binary_quantization_2: |-
+  let embedders = HashMap::from([(
+    String::from("default"),
+    Embedder {
+      source: EmbedderSource::OpenAi,
+      api_key: Some(String::from("OPEN_AI_API_KEY")),
+      model: Some(String::from("text-embedding-3-large")),
+      binary_quantized: Some(true),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("products")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+boost_results_across_indexes_1: |-
+  let products = client.index("products");
+  let blog_posts = client.index("blog_posts");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(
+      products.search().with_query("wireless headphones").build(),
+      1.5,
+    )
+    .with_search_query_and_weight(
+      blog_posts.search().with_query("wireless headphones").build(),
+      0.8,
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+build_faceted_navigation_1: |-
+  let results: SearchResults<Book> = client
+    .index("books")
+    .search()
+    .with_query("classic")
+    .with_filter("genres = Classics")
+    .with_facets(Selectors::Some(&["genres", "language", "rating"]))
+    .execute()
+    .await
+    .unwrap();
+build_faceted_navigation_2: |-
+  let results: SearchResults<Book> = client
+    .index("books")
+    .search()
+    .with_query("classic")
+    .with_filter("genres = Classics AND language = English AND rating >= 4")
+    .with_facets(Selectors::Some(&["genres", "language", "rating"]))
+    .execute()
+    .await
+    .unwrap();
+build_unified_search_bar_1: |-
+  let products = client.index("products");
+  let articles = client.index("articles");
+  let users = client.index("users");
+
+  let response = client
+    .multi_search()
+    .with_search_query(
+      products
+        .search()
+        .with_query("running shoes")
+        .with_limit(4)
+        .with_attributes_to_retrieve(Selectors::Some(&["id", "name", "price", "image_url"]))
+        .build(),
+    )
+    .with_search_query(
+      articles
+        .search()
+        .with_query("running shoes")
+        .with_limit(3)
+        .with_attributes_to_retrieve(Selectors::Some(&["id", "title", "excerpt"]))
+        .build(),
+    )
+    .with_search_query(
+      users
+        .search()
+        .with_query("running shoes")
+        .with_limit(2)
+        .with_attributes_to_retrieve(Selectors::Some(&["id", "username", "avatar_url"]))
+        .build(),
+    )
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+build_unified_search_bar_2: |-
+  let products = client.index("products");
+  let articles = client.index("articles");
+  let users = client.index("users");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(products.search().with_query("running shoes").build(), 1.2)
+    .with_search_query(articles.search().with_query("running shoes").build())
+    .with_search_query(users.search().with_query("running shoes").build());
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+chat_create_key_1: |-
+  let mut key_options = KeyBuilder::new();
+  key_options
+    .with_name("Chat API Key")
+    .with_description("API key for chat completions")
+    .with_actions([Action::Search, Action::ChatCompletions])
+    .with_index("*");
+  let key = client
+    .create_key(key_options)
+    .await
+    .unwrap();
+chat_get_settings_1: |-
+  let settings: ChatWorkspaceSettings = client
+    .get_chat_workspace_settings("WORKSPACE_NAME")
+    .await
+    .unwrap();
+chat_patch_settings_1: |-
+  let mut settings = ChatWorkspaceSettings::new();
+  settings.set_api_key("your-valid-api-key");
+
+  let updated: ChatWorkspaceSettings = client
+    .update_chat_workspace_settings("WORKSPACE_NAME", &settings)
+    .await
+    .unwrap();
+chat_patch_settings_prompts_1: |-
+  let mut prompts = ChatPrompts::new();
+  prompts
+    .set_search_description("Search the outdoor gear catalog whenever the user asks about products, prices, availability, or specifications. Do not use it for generic small talk.")
+    .set_search_q_param("A short natural-language query capturing the user intent. Rewrite long questions into 3 to 8 keywords. Preserve product names and brand names verbatim.")
+    .set_search_index_uid_param(r#"Choose between: "products" for physical gear, accessories, and apparel; "guides" for how-to articles and buying guides; "reviews" for customer reviews and ratings. Use "products" by default."#);
+  let mut settings = ChatWorkspaceSettings::new();
+  settings.set_prompts(prompts);
+
+  let updated: ChatWorkspaceSettings = client
+    .update_chat_workspace_settings("WORKSPACE_NAME", &settings)
+    .await
+    .unwrap();
+chats_api_streaming_completion_1: |-
+  let response = client
+    .stream_chat_completion(
+      "WORKSPACE_NAME",
+      &json!({
+        "model": "PROVIDER_MODEL_UID",
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": "What movies are about artificial intelligence?"
+          }
+        ]
+      }),
+    )
+    .await
+    .unwrap();
+chats_api_summarization_completion_1: |-
+  let response = client
+    .stream_chat_completion(
+      "WORKSPACE_NAME",
+      &json!({
+        "model": "PROVIDER_MODEL_UID",
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": "What is the return policy for electronics?"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "_meiliSearchSources",
+              "description": "Provides sources of the search",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "call_id": { "type": "string", "description": "The call ID to track the original search" },
+                  "documents": { "type": "array", "items": { "type": "object" }, "description": "The documents associated with the search" }
+                },
+                "required": ["call_id", "documents"],
+                "additionalProperties": false
+              },
+              "strict": true
+            }
+          }
+        ]
+      }),
+    )
+    .await
+    .unwrap();
+chats_api_summarization_settings_1: |-
+  let mut prompts = ChatPrompts::new();
+  prompts.set_system("You are a search assistant. When the user asks a question, provide a single concise answer based only on the search results. Keep your response to 2-3 sentences maximum. Do not ask follow-up questions. Do not use your general knowledge. If the search results do not contain enough information, say so briefly.");
+  let mut settings = ChatWorkspaceSettings::new();
+  settings.set_prompts(prompts);
+
+  let updated: ChatWorkspaceSettings = client
+    .update_chat_workspace_settings("WORKSPACE_NAME", &settings)
+    .await
+    .unwrap();
+chats_api_workspace_settings_1: |-
+  let mut prompts = ChatPrompts::new();
+  prompts.set_system("You are a helpful assistant. Answer questions based only on the provided context.");
+  let mut settings = ChatWorkspaceSettings::new();
+  settings
+    .set_source("openAi")
+    .set_api_key("PROVIDER_API_KEY")
+    .set_prompts(prompts);
+
+  let updated: ChatWorkspaceSettings = client
+    .update_chat_workspace_settings("WORKSPACE_NAME", &settings)
+    .await
+    .unwrap();
+cloudflare_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("cloudflare"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      api_key: Some(String::from("<CLOUDFLARE_API_KEY>")),
+      dimensions: Some(384),
+      document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
+      url: Some(String::from("https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/run/@cf/baai/bge-small-en-v1.5")),
+      request: Some(json!({
+        "text": ["{{text}}", "{{..}}"]
+      })),
+      response: Some(json!({
+        "result": {
+          "data": ["{{embedding}}", "{{..}}"]
+        }
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+combine_filters_and_sort_1: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["genres", "release_date"])
+    .with_sortable_attributes(["rating", "release_date"]);
+
+  let task: TaskInfo = client
+    .index("movies")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+combine_filters_and_sort_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .with_filter("genres = Action")
+    .with_sort(&["rating:desc"])
+    .execute()
+    .await
+    .unwrap();
+combine_filters_and_sort_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("hero")
+    .with_filter("genres = Action AND rating > 7.0")
+    .with_sort(&["release_date:desc"])
+    .execute()
+    .await
+    .unwrap();
+combine_filters_and_sort_4: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_query("pizza")
+    .with_filter("_geoRadius(45.472735, 9.184019, 2000)")
+    .with_sort(&["rating:desc"])
+    .execute()
+    .await
+    .unwrap();
+combine_filters_and_sort_5: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .with_filter("genres = Action")
+    .with_sort(&["rating:desc", "release_date:desc"])
+    .execute()
+    .await
+    .unwrap();
+combine_text_and_image_search_1: |-
+  let embedders = HashMap::from([
+    (
+      String::from("text"),
+      Embedder {
+        source: EmbedderSource::OpenAi,
+        api_key: Some(String::from("OPEN_AI_API_KEY")),
+        model: Some(String::from("text-embedding-3-small")),
+        document_template: Some(String::from("A product called {{doc.name}}: {{doc.description}}")),
+        ..Embedder::default()
+      },
+    ),
+    (
+      String::from("image"),
+      Embedder {
+        source: EmbedderSource::Rest,
+        url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
+        api_key: Some(String::from("VOYAGE_API_KEY")),
+        dimensions: Some(1024),
+        indexing_fragments: Some(HashMap::from([(
+          String::from("image"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                { "type": "image_url", "image_url": "{{doc.image_url}}" }
+              ]
+            }),
+          },
+        )])),
+        search_fragments: Some(HashMap::from([(
+          String::from("image"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                { "type": "image_url", "image_url": "{{media.image}}" }
+              ]
+            }),
+          },
+        )])),
+        request: Some(json!({
+          "inputs": ["{{fragment}}", "{{..}}"],
+          "model": "voyage-multimodal-3"
+        })),
+        response: Some(json!({
+          "data": [{ "embedding": "{{embedding}}" }, "{{..}}"]
+        })),
+        ..Embedder::default()
+      },
+    ),
+  ]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+combine_text_and_image_search_2: |-
+  let products = client.index("products");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query(
+      products
+        .search()
+        .with_query("comfortable running shoes")
+        .with_hybrid("text", 0.8)
+        .build(),
+    )
+    .with_search_query(
+      products
+        .search()
+        .with_media(json!({ "image": "https://example.com/red-sneaker.jpg" }))
+        .with_hybrid("image", 1.0)
+        .build(),
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+combine_text_and_image_search_3: |-
+  let products = client.index("products");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("comfortable running shoes")
+        .with_hybrid("text", 0.8)
+        .build(),
+      1.0,
+    )
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_media(json!({ "image": "https://example.com/red-sneaker.jpg" }))
+        .with_hybrid("image", 1.0)
+        .build(),
+      0.5,
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+combine_text_and_image_search_4: |-
+  let products = client.index("products");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("red running shoes")
+        .with_hybrid("text", 0.0)
+        .build(),
+      1.0,
+    )
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("red running shoes")
+        .with_hybrid("text", 1.0)
+        .build(),
+      0.8,
+    )
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_media(json!({ "image": "https://example.com/red-sneaker.jpg" }))
+        .with_hybrid("image", 1.0)
+        .build(),
+      0.5,
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+combine_text_and_image_search_5: |-
+  let products = client.index("products");
+  let inspiration = client.index("inspiration");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("summer dress")
+        .with_hybrid("text", 0.7)
+        .build(),
+      1.0,
+    )
+    .with_search_query_and_weight(
+      inspiration
+        .search()
+        .with_media(json!({ "image": "https://example.com/summer-outfit.jpg" }))
+        .with_hybrid("image", 1.0)
+        .build(),
+      0.6,
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+compact_an_index_1: |-
+  let task: TaskInfo = client
+    .index("movies")
+    .compact()
+    .await
+    .unwrap();
+composite_embedders_1: |-
+  let embedders = HashMap::from([(
+    String::from("hybrid"),
+    Embedder {
+      source: EmbedderSource::Composite,
+      search_embedder: Some(Box::new(Embedder {
+        source: EmbedderSource::HuggingFace,
+        model: Some(String::from("BAAI/bge-base-en-v1.5")),
+        ..Embedder::default()
+      })),
+      indexing_embedder: Some(Box::new(Embedder {
+        source: EmbedderSource::Rest,
+        url: Some(String::from("https://your-embedding-api.example.com/embed")),
+        request: Some(json!({
+          "input": "{{text}}"
+        })),
+        response: Some(json!({
+          "data": [
+            {
+              "embedding": "{{embedding}}"
+            }
+          ]
+        })),
+        dimensions: Some(768),
+        ..Embedder::default()
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("movies")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+composite_embedders_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("feel-good adventure movie")
+    .with_hybrid("hybrid", 0.7)
+    .execute()
+    .await
+    .unwrap();
+configure_cohere_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("my-cohere"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      url: Some(String::from("https://api.cohere.com/v1/embed")),
+      api_key: Some(String::from("COHERE_API_KEY")),
+      dimensions: Some(1024),
+      document_template: Some(String::from("A product named '{{doc.name}}' described as '{{doc.description}}'")),
+      request: Some(json!({
+        "model": "embed-english-v3.0",
+        "texts": ["{{text}}", "{{..}}"],
+        "input_type": "search_document"
+      })),
+      response: Some(json!({
+        "embeddings": ["{{embedding}}", "{{..}}"]
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+configure_granular_filters_1: |-
+  let filterable_attributes = [
+    FilterableAttribute::Settings(FilterableAttributesSettings {
+      attribute_patterns: vec!["genre".to_string(), "artist".to_string()],
+      features: FilterFeatures {
+        facet_search: true,
+        filter: FilterFeatureModes { equality: true, comparison: false },
+      },
+    }),
+    FilterableAttribute::Settings(FilterableAttributesSettings {
+      attribute_patterns: vec!["price".to_string(), "rating".to_string()],
+      features: FilterFeatures {
+        facet_search: false,
+        filter: FilterFeatureModes { equality: true, comparison: true },
+      },
+    }),
+  ];
+  let settings = Settings::new().with_filterable_attributes_advanced(filterable_attributes);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+configure_guardrails_system_prompt_1: |-
+  let mut prompts = ChatPrompts::new();
+  prompts.set_system("Your system prompt goes here.");
+  let mut settings = ChatWorkspaceSettings::new();
+  settings.set_prompts(prompts);
+
+  let updated: ChatWorkspaceSettings = client
+    .update_chat_workspace_settings("WORKSPACE_NAME", &settings)
+    .await
+    .unwrap();
+configure_huggingface_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("my-hf"),
+    Embedder {
+      source: EmbedderSource::HuggingFace,
+      model: Some(String::from("BAAI/bge-base-en-v1.5")),
+      document_template: Some(String::from("A product named '{{doc.name}}' described as '{{doc.description}}'")),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+configure_openai_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("my-openai"),
+    Embedder {
+      source: EmbedderSource::OpenAi,
+      model: Some(String::from("text-embedding-3-small")),
+      api_key: Some(String::from("OPEN_AI_API_KEY")),
+      document_template: Some(String::from("A product named '{{doc.name}}' described as '{{doc.description}}'")),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+configure_rest_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("EMBEDDER_NAME"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      url: Some(String::from("PROVIDER_URL")),
+      request: Some(json!({
+        "model": "MODEL_NAME",
+        "input": ["{{text}}", "{{..}}"]
+      })),
+      response: Some(json!({
+        "data": [
+          { "embedding": "{{embedding}}" },
+          "{{..}}"
+        ]
+      })),
+      api_key: Some(String::from("PROVIDER_API_KEY")),
+      document_template: Some(String::from("SHORT_AND_RELEVANT_DOCUMENT_TEMPLATE")),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+debug_search_performance_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("glass")
+    .with_show_performance_details(true)
+    .execute()
+    .await
+    .unwrap();
+debug_search_performance_2: |-
+  let movies = client.index("movies");
+  let actors = client.index("actors");
+
+  let response = client
+    .multi_search()
+    .with_search_query(
+      movies
+        .search()
+        .with_query("glass")
+        .with_show_performance_details(true)
+        .build(),
+    )
+    .with_search_query(
+      actors
+        .search()
+        .with_query("samuel")
+        .with_show_performance_details(true)
+        .build(),
+    )
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+debug_search_performance_3: |-
+  let movies = client.index("movies");
+  let books = client.index("books");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query(movies.search().with_query("glass").build())
+    .with_search_query(books.search().with_query("glass").build());
+  let response = multi_search
+    .with_federation(FederationOptions {
+      show_performance_details: Some(true),
+      ..FederationOptions::default()
+    })
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+debug_search_performance_4: |-
+  let results: SimilarResults<Movie> = client
+    .index("movies")
+    .similar_search("143", "EMBEDDER_NAME")
+    .with_show_performance_details(true)
+    .execute()
+    .await
+    .unwrap();
+delete_documents_at_scale_1: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["status", "expires_at"]);
+
+  let task: TaskInfo = client
+    .index("listings")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+delete_documents_at_scale_2: |-
+  let index = client.index("products");
+  let task: TaskInfo = index
+    .delete_documents_with(
+      DocumentDeletionQuery::new(&index)
+        .with_filter("status = 'archived'"),
+    )
+    .await
+    .unwrap();
+delete_documents_at_scale_3: |-
+  let task: TaskInfo = client
+    .index("products")
+    .delete_documents(&["id1", "id2", "id3", "id4", "id5"])
+    .await
+    .unwrap();
+document_relations_1: |-
+  let actors = vec![
+    json!({ "id": 1, "name": "Tom Hanks", "born": 1956 }),
+    json!({ "id": 2, "name": "Robin Wright", "born": 1966 }),
+    json!({ "id": 3, "name": "Gary Sinise", "born": 1955 }),
+  ];
+  let task: TaskInfo = client
+    .index("actors")
+    .add_documents(&actors, None)
+    .await
+    .unwrap();
+document_relations_3: |-
+  let movies = vec![
+    json!({ "id": 1, "title": "Forrest Gump", "actors": [1, 2, 3] }),
+    json!({ "id": 2, "title": "Cast Away", "actors": [1] }),
+  ];
+  let task: TaskInfo = client
+    .index("movies")
+    .add_documents(&movies, None)
+    .await
+    .unwrap();
+document_relations_4: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("movies")
+    .search()
+    .with_query("forrest")
+    .execute()
+    .await
+    .unwrap();
+facet_search_exhaustive_1: |-
+  let res = client
+    .index("books")
+    .facet_search("genres")
+    .with_facet_query("c")
+    .with_exhaustive_facet_count(true)
+    .execute()
+    .await
+    .unwrap();
+federated_search_add_documents_1: |-
+  let mut file = File::open("crm-profiles.json")
+    .unwrap();
+  let mut content = String::new();
+  file
+    .read_to_string(&mut content)
+    .unwrap();
+  let profiles: Vec<serde_json::Value> = serde_json::from_str(&content)
+    .unwrap();
+
+  let task: TaskInfo = client
+    .index("profiles")
+    .add_documents(&profiles, None)
+    .await
+    .unwrap();
+federated_search_filterable_attributes_1: |-
+  let task: TaskInfo = client
+    .index("profiles")
+    .set_filterable_attributes(["client_name"])
+    .await
+    .unwrap();
+federated_search_multi_search_1: |-
+  let chats = client.index("chats");
+  let profiles = client.index("profiles");
+  let tickets = client.index("tickets");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query(chats.search().with_query("natasha").build())
+    .with_search_query(profiles.search().with_query("natasha").build())
+    .with_search_query(tickets.search().with_query("natasha").build());
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+federated_search_multi_search_weight_1: |-
+  let chats = client.index("chats");
+  let profiles = client.index("profiles");
+  let tickets = client.index("tickets");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query(chats.search().with_query("rotondo").build())
+    .with_search_query_and_weight(profiles.search().with_query("rotondo").build(), 1.2)
+    .with_search_query(tickets.search().with_query("rotondo").build());
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+filter_by_geo_bounding_box_1: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoBoundingBox([45.494181, 9.214024], [45.449484, 9.179175]) AND type = pizza")
+    .execute()
+    .await
+    .unwrap();
+filter_by_geo_polygon_1: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoPolygon([45.490, 9.170], [45.490, 9.210], [45.450, 9.190])")
+    .execute()
+    .await
+    .unwrap();
+filter_by_geo_polygon_2: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoPolygon([45.495, 9.175], [45.495, 9.205], [45.475, 9.215], [45.450, 9.195], [45.460, 9.165])")
+    .execute()
+    .await
+    .unwrap();
+filter_by_geo_polygon_3: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoPolygon([45.490, 9.170], [45.490, 9.210], [45.450, 9.190]) AND type = pizza")
+    .execute()
+    .await
+    .unwrap();
+filter_by_geo_polygon_4: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoPolygon([45.490, 9.170], [45.490, 9.210], [45.450, 9.190]) AND _geoRadius(45.472735, 9.184019, 1000)")
+    .execute()
+    .await
+    .unwrap();
+geosearch_guide_filter_settings_2: |-
+  let task: TaskInfo = client
+    .index("neighborhoods")
+    .set_filterable_attributes(["_geojson"])
+    .await
+    .unwrap();
+get_documents_post_with_filter_1: |-
+  let index = client.index("movies");
+  let documents: DocumentsResults<Movie> = DocumentsQuery::new(&index)
+    .with_filter("genres = Action AND rating > 8")
+    .execute()
+    .await
+    .unwrap();
+good_practices_settings_1: |-
+  let settings = Settings::new()
+    .with_searchable_attributes(["title", "overview"])
+    .with_filterable_attributes(["genre", "release_year"])
+    .with_sortable_attributes(["release_year", "rating"]);
+
+  let task: TaskInfo = client
+    .index("movies")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+handle_large_facet_cardinality_1: |-
+  let faceting = FacetingSettings {
+    max_values_per_facet: 200,
+    sort_facet_values_by: None,
+  };
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_faceting(&faceting)
+    .await
+    .unwrap();
+handle_large_facet_cardinality_2: |-
+  let res = client
+    .index("products")
+    .facet_search("brand")
+    .with_facet_query("ni")
+    .execute()
+    .await
+    .unwrap();
+handle_large_facet_cardinality_3: |-
+  let res = client
+    .index("products")
+    .facet_search("brand")
+    .with_facet_query("ni")
+    .with_search_query("running shoes")
+    .execute()
+    .await
+    .unwrap();
+handle_large_facet_cardinality_4: |-
+  let res = client
+    .index("products")
+    .facet_search("brand")
+    .with_facet_query("ni")
+    .with_search_query("running shoes")
+    .with_filter("price < 200")
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("knight")
+    .with_attributes_to_highlight(Selectors::Some(&["title", "overview"]))
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("knight")
+    .with_attributes_to_highlight(Selectors::All)
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("knight")
+    .with_attributes_to_highlight(Selectors::Some(&["title"]))
+    .with_highlight_pre_tag(r#"<strong class="highlight">"#)
+    .with_highlight_post_tag("</strong>")
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_4: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("battle")
+    .with_attributes_to_crop(Selectors::Some(&[("overview", None)]))
+    .with_crop_length(20)
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_5: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("mystery")
+    .with_attributes_to_crop(Selectors::Some(&[("overview", Some(40)), ("tagline", Some(10))]))
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_6: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("mystery")
+    .with_attributes_to_crop(Selectors::Some(&[("overview", None)]))
+    .with_crop_marker(" [...]")
+    .execute()
+    .await
+    .unwrap();
+highlight_search_results_7: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("space adventure")
+    .with_attributes_to_highlight(Selectors::Some(&["title", "overview"]))
+    .with_attributes_to_crop(Selectors::Some(&[("overview", None)]))
+    .with_crop_length(25)
+    .with_highlight_pre_tag("<mark>")
+    .with_highlight_post_tag("</mark>")
+    .with_crop_marker("...")
+    .execute()
+    .await
+    .unwrap();
+huggingface_gpu_embedders_1: |-
+  let embedders = HashMap::from([(
+    String::from("default"),
+    Embedder {
+      source: EmbedderSource::HuggingFace,
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+image_search_multimodal_search_image_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("INDEX_NAME")
+    .search()
+    .with_media(json!({
+      "image": {
+        "mime": "image/jpeg",
+        "data": "<BASE64_ENCODED_IMAGE>"
+      }
+    }))
+    .with_hybrid("MULTIMODAL_EMBEDDER_NAME", 0.5)
+    .execute()
+    .await
+    .unwrap();
+image_search_multimodal_search_text_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("INDEX_NAME")
+    .search()
+    .with_query("a mountain sunset with snow")
+    .with_hybrid("MULTIMODAL_EMBEDDER_NAME", 0.5)
+    .execute()
+    .await
+    .unwrap();
+image_search_multimodal_settings_1: |-
+  let embedders = HashMap::from([(
+    String::from("MULTIMODAL_EMBEDDER_NAME"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
+      api_key: Some(String::from("VOYAGE_API_KEY")),
+      dimensions: Some(1024),
+      indexing_fragments: Some(HashMap::from([
+        (
+          String::from("TEXTUAL_FRAGMENT_NAME"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                {
+                  "type": "text",
+                  "text": "A document named {{doc.title}} described as {{doc.description}}"
+                }
+              ]
+            }),
+          },
+        ),
+        (
+          String::from("IMAGE_FRAGMENT_NAME"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                {
+                  "type": "image_url",
+                  "image_url": "{{doc.poster_url}}"
+                }
+              ]
+            }),
+          },
+        ),
+      ])),
+      search_fragments: Some(HashMap::from([
+        (
+          String::from("USER_TEXT_FRAGMENT"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{{q}}"
+                }
+              ]
+            }),
+          },
+        ),
+        (
+          String::from("USER_SUBMITTED_IMAGE_FRAGMENT"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                {
+                  "type": "image_base64",
+                  "image_base64": "data:{{media.image.mime}};base64,{{media.image.data}}"
+                }
+              ]
+            }),
+          },
+        ),
+      ])),
+      request: Some(json!({
+        "inputs": ["{{fragment}}", "{{..}}"],
+        "model": "voyage-multimodal-3"
+      })),
+      response: Some(json!({
+        "data": [
+          { "embedding": "{{embedding}}" },
+          "{{..}}"
+        ]
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+image_search_user_embeddings_search_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("INDEX_NAME")
+    .search()
+    .with_vector(&VECTORIZED_QUERY)
+    .with_hybrid("EMBEDDER_NAME", 0.5)
+    .execute()
+    .await
+    .unwrap();
+image_search_user_embeddings_search_q_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("INDEX_NAME")
+    .search()
+    .with_vector(&VECTORIZED_QUERY)
+    .with_hybrid("EMBEDDER_NAME", 0.5)
+    .with_query("QUERY")
+    .execute()
+    .await
+    .unwrap();
+import_large_datasets_1: |-
+  let settings = Settings::new()
+    .with_searchable_attributes(["title", "description"])
+    .with_filterable_attributes(["category", "price"])
+    .with_sortable_attributes(["price", "created_at"]);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+import_large_datasets_2: |-
+  let file = File::open("products.ndjson").unwrap();
+  let task: TaskInfo = client
+    .index("products")
+    .add_documents_ndjson(futures::io::AllowStdIo::new(file), None)
+    .await
+    .unwrap();
+import_large_datasets_3: |-
+  let mut query = TasksSearchQuery::new(&client);
+  let tasks = query
+    .with_index_uids(["products"])
+    .with_statuses(["enqueued", "processing"])
+    .execute()
+    .await
+    .unwrap();
+indexing_getting_started_search_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("wonder")
+    .execute()
+    .await
+    .unwrap();
+jina_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("jina"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      api_key: Some(String::from("<JINA_API_KEY>")),
+      dimensions: Some(1024),
+      document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
+      url: Some(String::from("https://api.jina.ai/v1/embeddings")),
+      request: Some(json!({
+        "model": "jina-embeddings-v5-text-small",
+        "input": ["{{text}}", "{{..}}"]
+      })),
+      response: Some(json!({
+        "data": [
+          { "embedding": "{{embedding}}" },
+          "{{..}}"
+        ]
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+manage_api_keys_1: |-
+  let mut key_options = KeyBuilder::new();
+  key_options
+    .with_description("Search-only key for products index")
+    .with_action(Action::Search)
+    .with_index("products")
+    .with_expires_at(time::macros::datetime!(2030 - 12 - 31 00:00:00 UTC));
+  let key = client
+    .create_key(key_options)
+    .await
+    .unwrap();
+manage_api_keys_2: |-
+  let mut key_options = KeyBuilder::new();
+  key_options
+    .with_description("Documents admin for products and reviews")
+    .with_actions([Action::DocumentsAdd, Action::DocumentsGet, Action::DocumentsDelete])
+    .with_indexes(["products", "reviews"]);
+  let key = client
+    .create_key(key_options)
+    .await
+    .unwrap();
+manage_api_keys_3: |-
+  let mut key_options = KeyBuilder::new();
+  key_options
+    .with_description("Rotating search key - Q1 2030")
+    .with_action(Action::Search)
+    .with_index("*")
+    .with_expires_at(time::macros::datetime!(2030 - 04 - 01 00:00:00 UTC));
+  let key = client
+    .create_key(key_options)
+    .await
+    .unwrap();
+meilisearch_importer_1: |-
+  let stats: IndexStats = client
+    .index("products")
+    .get_stats()
+    .await
+    .unwrap();
+meilisearch_importer_2: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("products")
+    .search()
+    .with_query("test")
+    .execute()
+    .await
+    .unwrap();
+migration_filterable_sortable_settings_1: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["category", "price", "status", "_geo"])
+    .with_sortable_attributes(["price", "created_at", "_geo"]);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+multilingual_dataset_guide_update_localized_attributes_1: |-
+  let localized_attributes = vec![
+    LocalizedAttributes {
+      attribute_patterns: vec!["*_en".to_string()],
+      locales: vec!["eng".to_string()],
+    },
+    LocalizedAttributes {
+      attribute_patterns: vec!["*_de".to_string()],
+      locales: vec!["deu".to_string()],
+    },
+    LocalizedAttributes {
+      attribute_patterns: vec!["*_fr".to_string()],
+      locales: vec!["fra".to_string()],
+    },
+  ];
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_localized_attributes(&localized_attributes)
+    .await
+    .unwrap();
+multiple_embedders_1: |-
+  let embedders = HashMap::from([
+    (
+      String::from("text"),
+      Embedder {
+        source: EmbedderSource::OpenAi,
+        api_key: Some(String::from("OPEN_AI_API_KEY")),
+        model: Some(String::from("text-embedding-3-small")),
+        ..Embedder::default()
+      },
+    ),
+    (
+      String::from("image"),
+      Embedder {
+        source: EmbedderSource::Rest,
+        url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
+        api_key: Some(String::from("VOYAGE_API_KEY")),
+        dimensions: Some(1024),
+        indexing_fragments: Some(HashMap::from([(
+          String::from("poster"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                { "type": "image_url", "image_url": "{{doc.poster_url}}" }
+              ]
+            }),
+          },
+        )])),
+        search_fragments: Some(HashMap::from([(
+          String::from("image"),
+          EmbedderFragment {
+            value: json!({
+              "content": [
+                { "type": "image_url", "image_url": "{{media.image}}" }
+              ]
+            }),
+          },
+        )])),
+        request: Some(json!({
+          "inputs": ["{{fragment}}", "{{..}}"],
+          "model": "voyage-multimodal-3"
+        })),
+        response: Some(json!({
+          "data": [{ "embedding": "{{embedding}}" }, "{{..}}"]
+        })),
+        ..Embedder::default()
+      },
+    ),
+  ]);
+  let task: TaskInfo = client
+    .index("products")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+multiple_embedders_2: |-
+  let products = client.index("products");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("running shoes")
+        .with_hybrid("text", 0.0)
+        .build(),
+      1.0,
+    )
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_query("running shoes")
+        .with_hybrid("text", 1.0)
+        .build(),
+      0.8,
+    )
+    .with_search_query_and_weight(
+      products
+        .search()
+        .with_media(json!({ "image": "https://example.com/shoe.jpg" }))
+        .with_hybrid("image", 1.0)
+        .build(),
+      0.5,
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+multiple_embedders_3: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("products")
+    .search()
+    .with_query("comfortable running shoes")
+    .with_hybrid("text", 0.5)
+    .execute()
+    .await
+    .unwrap();
+multiple_embedders_4: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("products")
+    .search()
+    .with_media(json!({ "image": "https://example.com/shoe.jpg" }))
+    .with_hybrid("image", 1.0)
+    .execute()
+    .await
+    .unwrap();
+performance_tuning_1: |-
+  let filterable_attributes = [
+    FilterableAttribute::Settings(FilterableAttributesSettings {
+      attribute_patterns: vec!["category".to_string(), "brand".to_string()],
+      features: FilterFeatures {
+        facet_search: false,
+        filter: FilterFeatureModes { equality: true, comparison: false },
+      },
+    }),
+    FilterableAttribute::Settings(FilterableAttributesSettings {
+      attribute_patterns: vec!["price".to_string()],
+      features: FilterFeatures {
+        facet_search: false,
+        filter: FilterFeatureModes { equality: false, comparison: true },
+      },
+    }),
+  ];
+  let settings = Settings::new().with_filterable_attributes_advanced(filterable_attributes);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+performance_tuning_2: |-
+  let typo_tolerance = TypoToleranceSettings {
+    min_word_size_for_typos: Some(MinWordSizeForTypos {
+      one_typo: Some(6),
+      two_typos: Some(12),
+    }),
+    ..TypoToleranceSettings::default()
+  };
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_typo_tolerance(&typo_tolerance)
+    .await
+    .unwrap();
+performance_tuning_3: |-
+  let typo_tolerance = TypoToleranceSettings {
+    disable_on_attributes: Some(vec!["sku".to_string(), "product_code".to_string()]),
+    ..TypoToleranceSettings::default()
+  };
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_typo_tolerance(&typo_tolerance)
+    .await
+    .unwrap();
+performance_tuning_4: |-
+  let task: TaskInfo = client
+    .index("products")
+    .set_search_cutoff_ms(Some(500))
+    .await
+    .unwrap();
+phrase_search_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query(r#""star wars" "empire strikes""#)
+    .execute()
+    .await
+    .unwrap();
+placeholder_search_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .execute()
+    .await
+    .unwrap();
+placeholder_search_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .with_filter("genres = Action")
+    .with_sort(&["rating:desc"])
+    .execute()
+    .await
+    .unwrap();
+placeholder_search_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .with_facets(Selectors::Some(&["genres", "release_year"]))
+    .execute()
+    .await
+    .unwrap();
+placeholder_search_4: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("")
+    .with_limit(20)
+    .with_offset(40)
+    .execute()
+    .await
+    .unwrap();
+ranking_score_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman dark knight")
+    .with_show_ranking_score(true)
+    .execute()
+    .await
+    .unwrap();
+ranking_score_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman dark knight")
+    .with_show_ranking_score(true)
+    .with_show_ranking_score_details(true)
+    .execute()
+    .await
+    .unwrap();
+recommendations_1: |-
+  let embedders = HashMap::from([(
+    String::from("movies-text"),
+    Embedder {
+      source: EmbedderSource::OpenAi,
+      api_key: Some(String::from("OPENAI_API_KEY")),
+      model: Some(String::from("text-embedding-3-small")),
+      document_template: Some(String::from("A movie titled {{doc.title}} whose plot is: {{doc.overview}}")),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("movies")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
+recommendations_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman")
+    .with_hybrid("movies-text", 0.5)
+    .execute()
+    .await
+    .unwrap();
+recommendations_3: |-
+  let results: SimilarResults<Movie> = client
+    .index("movies")
+    .similar_search("192", "movies-text")
+    .execute()
+    .await
+    .unwrap();
+search_and_filter_together_1: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["category", "brand", "price"])
+    .with_sortable_attributes(["price"]);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+search_rules_guide_search_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("support")
+    .search()
+    .with_query("invoice settings")
+    .execute()
+    .await
+    .unwrap();
+search_with_different_filters_1: |-
+  let products = client.index("products");
+  let articles = client.index("articles");
+  let users = client.index("users");
+
+  let response = client
+    .multi_search()
+    .with_search_query(
+      products
+        .search()
+        .with_query("keyboard")
+        .with_filter("category = electronics AND in_stock = true")
+        .with_sort(&["price:asc"])
+        .with_limit(5)
+        .build(),
+    )
+    .with_search_query(
+      articles
+        .search()
+        .with_query("keyboard")
+        .with_filter("published_at > 1704067200")
+        .with_limit(3)
+        .build(),
+    )
+    .with_search_query(
+      users
+        .search()
+        .with_query("keyboard")
+        .with_limit(3)
+        .build(),
+    )
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+search_with_different_filters_2: |-
+  let products = client.index("products");
+  let articles = client.index("articles");
+
+  let mut multi_search = client.multi_search();
+  multi_search
+    .with_search_query(
+      products
+        .search()
+        .with_query("keyboard")
+        .with_filter("category = electronics")
+        .build(),
+    )
+    .with_search_query(
+      articles
+        .search()
+        .with_query("keyboard")
+        .with_filter("published_at > 1704067200")
+        .build(),
+    );
+  let response = multi_search
+    .with_federation(FederationOptions::default())
+    .execute::<serde_json::Value>()
+    .await
+    .unwrap();
+search_with_different_filters_3: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["category", "price", "in_stock"])
+    .with_sortable_attributes(["price"]);
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+search_with_different_filters_4: |-
+  let settings = Settings::new()
+    .with_filterable_attributes(["published_at", "topic"]);
+
+  let task: TaskInfo = client
+    .index("articles")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+search_with_snippets_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("american hero")
+    .with_attributes_to_highlight(Selectors::Some(&["title", "overview"]))
+    .execute()
+    .await
+    .unwrap();
+search_with_snippets_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("american hero")
+    .with_attributes_to_highlight(Selectors::Some(&["title", "overview"]))
+    .with_highlight_pre_tag("<mark>")
+    .with_highlight_post_tag("</mark>")
+    .execute()
+    .await
+    .unwrap();
+search_with_snippets_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("romance")
+    .with_attributes_to_crop(Selectors::Some(&[("overview", None)]))
+    .with_crop_length(20)
+    .execute()
+    .await
+    .unwrap();
+search_with_snippets_4: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("adventure")
+    .with_attributes_to_crop(Selectors::Some(&[("overview", Some(30)), ("tagline", Some(10))]))
+    .execute()
+    .await
+    .unwrap();
+search_with_snippets_5: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("space adventure")
+    .with_attributes_to_highlight(Selectors::Some(&["title", "overview"]))
+    .with_attributes_to_crop(Selectors::Some(&[("overview", None)]))
+    .with_crop_length(30)
+    .with_highlight_pre_tag("<mark>")
+    .with_highlight_post_tag("</mark>")
+    .execute()
+    .await
+    .unwrap();
+sharding_search_by_shard_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman")
+    .with_filter(r#"_shard = "shard-a""#)
+    .execute()
+    .await
+    .unwrap();
+sort_by_geo_point_1: |-
+  let results: SearchResults<Restaurant> = client
+    .index("restaurants")
+    .search()
+    .with_filter("_geoRadius(45.472735, 9.184019, 5000)")
+    .with_sort(&["_geoPoint(45.472735, 9.184019):asc"])
+    .execute()
+    .await
+    .unwrap();
+tenant_token_guide_search_no_sdk_1: |-
+  let client = Client::new("MEILISEARCH_URL", Some("TENANT_TOKEN")).unwrap();
+  let results: SearchResults<Patient> = client
+    .index("patient_medical_records")
+    .search()
+    .execute()
+    .await
+    .unwrap();
+typo_tolerance_guide_5: |-
+  let typo_tolerance = TypoToleranceSettings {
+    disable_on_numbers: Some(true),
+    ..TypoToleranceSettings::default()
+  };
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_typo_tolerance(&typo_tolerance)
+    .await
+    .unwrap();
+update_embedders_distribution_1: |-
+  let embedders = HashMap::from([(
+    String::from("default"),
+    Embedder {
+      source: EmbedderSource::OpenAi,
+      model: Some(String::from("text-embedding-3-small")),
+      distribution: Some(EmbedderDistribution {
+        mean: 0.7,
+        sigma: 0.3,
+      }),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+update_experimental_features_contains_1: |-
+  let mut features = ExperimentalFeatures::new(&client);
+  features.set_contains_filter(true);
+  let res = features
+    .update()
+    .await
+    .unwrap();
+update_experimental_features_edit_documents_by_function_1: |-
+  let mut features = ExperimentalFeatures::new(&client);
+  features.set_edit_documents_by_function(true);
+  let res = features
+    .update()
+    .await
+    .unwrap();
+update_experimental_features_multimodal_1: |-
+  let mut features = ExperimentalFeatures::new(&client);
+  features.set_multimodal(true);
+  let res = features
+    .update()
+    .await
+    .unwrap();
+update_experimental_features_network_1: |-
+  let mut features = ExperimentalFeatures::new(&client);
+  features.set_network(true);
+  let res = features
+    .update()
+    .await
+    .unwrap();
+update_faceting_settings_max_values_per_facet_1: |-
+  let faceting = FacetingSettings {
+    max_values_per_facet: 20,
+    sort_facet_values_by: None,
+  };
+
+  let task: TaskInfo = client
+    .index("books")
+    .set_faceting(&faceting)
+    .await
+    .unwrap();
+updating_guide_check_version_new_authorization_header: |-
+  let client = Client::new("http://<your-domain-name>", Some("API_KEY")).unwrap();
+  let version: Version = client
+    .get_version()
+    .await
+    .unwrap();
+updating_guide_create_dump: |-
+  let task: TaskInfo = client
+    .create_dump()
+    .await
+    .unwrap();
+use_geojson_format_1: |-
+  let results: SearchResults<serde_json::Value> = client
+    .index("neighborhoods")
+    .search()
+    .with_filter("_geoRadius(45.4700, 9.1880, 1000)")
+    .execute()
+    .await
+    .unwrap();
+use_matching_strategy_1: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman dark knight")
+    .with_matching_strategy(MatchingStrategies::LAST)
+    .execute()
+    .await
+    .unwrap();
+use_matching_strategy_2: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("batman dark knight")
+    .with_matching_strategy(MatchingStrategies::ALL)
+    .execute()
+    .await
+    .unwrap();
+use_matching_strategy_3: |-
+  let results: SearchResults<Movie> = client
+    .index("movies")
+    .search()
+    .with_query("the dark knight rises")
+    .with_matching_strategy(MatchingStrategies::FREQUENCY)
+    .execute()
+    .await
+    .unwrap();
+user_provided_embeddings_settings_1: |-
+  let embedders = HashMap::from([(
+    String::from("EMBEDDER_NAME"),
+    Embedder {
+      source: EmbedderSource::UserProvided,
+      dimensions: Some(MODEL_DIMENSIONS),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
+voyage_embedder_1: |-
+  let embedders = HashMap::from([(
+    String::from("voyage"),
+    Embedder {
+      source: EmbedderSource::Rest,
+      api_key: Some(String::from("<VOYAGE_API_KEY>")),
+      document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
+      url: Some(String::from("https://api.voyageai.com/v1/embeddings")),
+      request: Some(json!({
+        "model": "voyage-4-lite",
+        "input": ["{{text}}", "{{..}}"]
+      })),
+      response: Some(json!({
+        "data": [
+          { "embedding": "{{embedding}}" },
+          "{{..}}"
+        ]
+      })),
+      ..Embedder::default()
+    }
+  )]);
+  let settings = Settings::new().with_embedders(embedders);
+
+  let task: TaskInfo = client
+    .index("INDEX_NAME")
+    .set_settings(&settings)
+    .await
+    .unwrap();
