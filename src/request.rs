@@ -113,7 +113,12 @@ pub fn parse_response<Output: DeserializeOwned>(
     body: &str,
     url: String,
 ) -> Result<Output, Error> {
-    if status_code == expected_status_code {
+    // Some routes answer with another success code depending on the instance state:
+    // `PATCH /network` returns `202` and a task with a network leader, `200` and the network without one.
+    if status_code == expected_status_code || (200..300).contains(&status_code) {
+        if status_code != expected_status_code {
+            warn!("Expected response code {expected_status_code}, got {status_code}");
+        }
         return match from_str::<Output>(body) {
             Ok(output) => {
                 trace!("Request succeed");
