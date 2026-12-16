@@ -227,9 +227,8 @@ get_all_tasks_paginating_2: |-
     .await
     .unwrap();
 get_task_1: |-
-  let tasks: TasksResults = TasksSearchQuery::new(&client)
-    .with_uids(&[1])
-    .execute()
+  let task: Task = client
+    .get_task(1)
     .await
     .unwrap();
 async_guide_multiple_filters_1: |-
@@ -570,7 +569,7 @@ update_faceting_settings_1: |-
   facet_sort_setting.insert(String::from("*"), FacetSortValue::Alpha);
   facet_sort_setting.insert(String::from("genres"), FacetSortValue::Count);
   let mut faceting = FacetingSettings {
-    max_values_per_facet: 2,
+    max_values_per_facet: Some(2),
     sort_facet_values_by: Some(facet_sort_setting),
   };
 
@@ -685,7 +684,7 @@ update_network_1: |-
     ..meilisearch_sdk::network::NetworkUpdate::default()
   };
 
-  let task: TaskInfo = client
+  let response: meilisearch_sdk::network::NetworkUpdateResponse = client
     .update_network_state(&update)
     .await
     .unwrap();
@@ -962,9 +961,8 @@ getting_started_search: |-
     .await
     .unwrap();
 getting_started_check_task_status: |-
-  let tasks: TasksResults = TasksSearchQuery::new(&client)
-    .with_uids(&[0])
-    .execute()
+  let task: Task = client
+    .get_task(0)
     .await
     .unwrap();
 filtering_update_settings_1: |-
@@ -1293,7 +1291,7 @@ facet_search_2: |-
   let mut facet_sort_setting = BTreeMap::new();
   facet_sort_setting.insert("genres".to_string(), FacetSortValue::Count);
   let faceting = FacetingSettings {
-    max_values_per_facet: 100,
+    max_values_per_facet: None,
     sort_facet_values_by: Some(facet_sort_setting),
   };
 
@@ -1406,7 +1404,7 @@ update_embedders_1: |-
   let embedders = HashMap::from([(
     String::from("default"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       api_key: Some(String::from("OPEN_AI_API_KEY")),
       model: Some(String::from("text-embedding-3-small")),
       document_template: Some(String::from("A document titled '{{doc.title}}' whose description starts with {{doc.overview|truncatewords: 20}}")),
@@ -1472,7 +1470,7 @@ ai_search_getting_started_embedders_1: |-
   let embedders = HashMap::from([(
     String::from("products-openai"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       api_key: Some(String::from("OPEN_AI_API_KEY")),
       model: Some(String::from("text-embedding-3-small")),
       document_template: Some(String::from("An object used in a kitchen named '{{doc.name}}'")),
@@ -1557,11 +1555,24 @@ basic_search_4: |-
     .execute()
     .await
     .unwrap();
+binary_quantization_1: |-
+  let embedders = HashMap::from([(
+    String::from("default"),
+    Embedder {
+      binary_quantized: Some(true),
+      ..Embedder::default()
+    }
+  )]);
+  let task: TaskInfo = client
+    .index("products")
+    .set_embedders(&embedders)
+    .await
+    .unwrap();
 binary_quantization_2: |-
   let embedders = HashMap::from([(
     String::from("default"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       api_key: Some(String::from("OPEN_AI_API_KEY")),
       model: Some(String::from("text-embedding-3-large")),
       binary_quantized: Some(true),
@@ -1778,7 +1789,7 @@ cloudflare_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("cloudflare"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       api_key: Some(String::from("<CLOUDFLARE_API_KEY>")),
       dimensions: Some(384),
       document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
@@ -1856,7 +1867,7 @@ combine_text_and_image_search_1: |-
     (
       String::from("text"),
       Embedder {
-        source: EmbedderSource::OpenAi,
+        source: Some(EmbedderSource::OpenAi),
         api_key: Some(String::from("OPEN_AI_API_KEY")),
         model: Some(String::from("text-embedding-3-small")),
         document_template: Some(String::from("A product called {{doc.name}}: {{doc.description}}")),
@@ -1866,7 +1877,7 @@ combine_text_and_image_search_1: |-
     (
       String::from("image"),
       Embedder {
-        source: EmbedderSource::Rest,
+        source: Some(EmbedderSource::Rest),
         url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
         api_key: Some(String::from("VOYAGE_API_KEY")),
         dimensions: Some(1024),
@@ -2029,14 +2040,14 @@ composite_embedders_1: |-
   let embedders = HashMap::from([(
     String::from("hybrid"),
     Embedder {
-      source: EmbedderSource::Composite,
+      source: Some(EmbedderSource::Composite),
       search_embedder: Some(Box::new(Embedder {
-        source: EmbedderSource::HuggingFace,
+        source: Some(EmbedderSource::HuggingFace),
         model: Some(String::from("BAAI/bge-base-en-v1.5")),
         ..Embedder::default()
       })),
       indexing_embedder: Some(Box::new(Embedder {
-        source: EmbedderSource::Rest,
+        source: Some(EmbedderSource::Rest),
         url: Some(String::from("https://your-embedding-api.example.com/embed")),
         request: Some(json!({
           "input": "{{text}}"
@@ -2072,7 +2083,7 @@ configure_cohere_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("my-cohere"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       url: Some(String::from("https://api.cohere.com/v1/embed")),
       api_key: Some(String::from("COHERE_API_KEY")),
       dimensions: Some(1024),
@@ -2133,7 +2144,7 @@ configure_huggingface_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("my-hf"),
     Embedder {
-      source: EmbedderSource::HuggingFace,
+      source: Some(EmbedderSource::HuggingFace),
       model: Some(String::from("BAAI/bge-base-en-v1.5")),
       document_template: Some(String::from("A product named '{{doc.name}}' described as '{{doc.description}}'")),
       ..Embedder::default()
@@ -2150,7 +2161,7 @@ configure_openai_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("my-openai"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       model: Some(String::from("text-embedding-3-small")),
       api_key: Some(String::from("OPEN_AI_API_KEY")),
       document_template: Some(String::from("A product named '{{doc.name}}' described as '{{doc.description}}'")),
@@ -2168,7 +2179,7 @@ configure_rest_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("EMBEDDER_NAME"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       url: Some(String::from("PROVIDER_URL")),
       request: Some(json!({
         "model": "MODEL_NAME",
@@ -2425,7 +2436,7 @@ good_practices_settings_1: |-
     .unwrap();
 handle_large_facet_cardinality_1: |-
   let faceting = FacetingSettings {
-    max_values_per_facet: 200,
+    max_values_per_facet: Some(200),
     sort_facet_values_by: None,
   };
 
@@ -2459,6 +2470,19 @@ handle_large_facet_cardinality_4: |-
     .with_search_query("running shoes")
     .with_filter("price < 200")
     .execute()
+    .await
+    .unwrap();
+handle_large_facet_cardinality_5: |-
+  let mut sort_facet_values_by = BTreeMap::new();
+  sort_facet_values_by.insert(String::from("brand"), FacetSortValue::Count);
+  let faceting = FacetingSettings {
+    max_values_per_facet: None,
+    sort_facet_values_by: Some(sort_facet_values_by),
+  };
+
+  let task: TaskInfo = client
+    .index("products")
+    .set_faceting(&faceting)
     .await
     .unwrap();
 highlight_search_results_1: |-
@@ -2537,7 +2561,7 @@ huggingface_gpu_embedders_1: |-
   let embedders = HashMap::from([(
     String::from("default"),
     Embedder {
-      source: EmbedderSource::HuggingFace,
+      source: Some(EmbedderSource::HuggingFace),
       ..Embedder::default()
     }
   )]);
@@ -2573,7 +2597,7 @@ image_search_multimodal_settings_1: |-
   let embedders = HashMap::from([(
     String::from("MULTIMODAL_EMBEDDER_NAME"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
       api_key: Some(String::from("VOYAGE_API_KEY")),
       dimensions: Some(1024),
@@ -2710,7 +2734,7 @@ jina_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("jina"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       api_key: Some(String::from("<JINA_API_KEY>")),
       dimensions: Some(1024),
       document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
@@ -2817,7 +2841,7 @@ multiple_embedders_1: |-
     (
       String::from("text"),
       Embedder {
-        source: EmbedderSource::OpenAi,
+        source: Some(EmbedderSource::OpenAi),
         api_key: Some(String::from("OPEN_AI_API_KEY")),
         model: Some(String::from("text-embedding-3-small")),
         ..Embedder::default()
@@ -2826,7 +2850,7 @@ multiple_embedders_1: |-
     (
       String::from("image"),
       Embedder {
-        source: EmbedderSource::Rest,
+        source: Some(EmbedderSource::Rest),
         url: Some(String::from("https://api.voyageai.com/v1/multimodalembeddings")),
         api_key: Some(String::from("VOYAGE_API_KEY")),
         dimensions: Some(1024),
@@ -3041,7 +3065,7 @@ recommendations_1: |-
   let embedders = HashMap::from([(
     String::from("movies-text"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       api_key: Some(String::from("OPENAI_API_KEY")),
       model: Some(String::from("text-embedding-3-small")),
       document_template: Some(String::from("A movie titled {{doc.title}} whose plot is: {{doc.overview}}")),
@@ -3258,7 +3282,7 @@ update_embedders_distribution_1: |-
   let embedders = HashMap::from([(
     String::from("default"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       model: Some(String::from("text-embedding-3-small")),
       distribution: Some(EmbedderDistribution {
         mean: 0.7,
@@ -3304,7 +3328,7 @@ update_experimental_features_network_1: |-
     .unwrap();
 update_faceting_settings_max_values_per_facet_1: |-
   let faceting = FacetingSettings {
-    max_values_per_facet: 20,
+    max_values_per_facet: Some(20),
     sort_facet_values_by: None,
   };
 
@@ -3363,7 +3387,7 @@ user_provided_embeddings_settings_1: |-
   let embedders = HashMap::from([(
     String::from("EMBEDDER_NAME"),
     Embedder {
-      source: EmbedderSource::UserProvided,
+      source: Some(EmbedderSource::UserProvided),
       dimensions: Some(MODEL_DIMENSIONS),
       ..Embedder::default()
     }
@@ -3379,7 +3403,7 @@ voyage_embedder_1: |-
   let embedders = HashMap::from([(
     String::from("voyage"),
     Embedder {
-      source: EmbedderSource::Rest,
+      source: Some(EmbedderSource::Rest),
       api_key: Some(String::from("<VOYAGE_API_KEY>")),
       document_template: Some(String::from("A product named '{{doc.name}}': {{doc.description}}")),
       url: Some(String::from("https://api.voyageai.com/v1/embeddings")),

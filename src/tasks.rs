@@ -500,6 +500,45 @@ impl AsRef<u32> for Task {
     }
 }
 
+/// A task uid, or a value that holds one, such as a [`TaskInfo`] or a [`Task`].
+///
+/// [`Client::get_task`](crate::client::Client::get_task) accepts any of them.
+pub trait TaskUid {
+    fn task_uid(&self) -> u32;
+}
+
+impl TaskUid for u32 {
+    fn task_uid(&self) -> u32 {
+        *self
+    }
+}
+
+impl<T: TaskUid + ?Sized> TaskUid for &T {
+    fn task_uid(&self) -> u32 {
+        (**self).task_uid()
+    }
+}
+
+// `TaskUid` cannot be implemented for every `AsRef<u32>` type because it would conflict with the `u32` implementation.
+macro_rules! impl_task_uid_from_as_ref {
+    ($($t:ty),*) => {
+        $(impl TaskUid for $t {
+            fn task_uid(&self) -> u32 {
+                *self.as_ref()
+            }
+        })*
+    };
+}
+
+impl_task_uid_from_as_ref!(
+    TaskInfo,
+    Task,
+    FailedTask,
+    SucceededTask,
+    EnqueuedTask,
+    ProcessingTask
+);
+
 #[derive(Debug, Serialize, Clone)]
 pub struct TasksPaginationFilters {
     /// Maximum number of tasks to return.
