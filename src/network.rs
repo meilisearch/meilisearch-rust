@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-#[derive(Clone, Serialize, Deserialize)]
+use crate::task_info::TaskInfo;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteConfig {
     pub url: String,
@@ -17,7 +19,7 @@ pub type RemotesMap = HashMap<String, RemoteConfig>;
 pub type RemotesUpdateMap = HashMap<String, Option<RemoteConfig>>;
 
 /// Full network state returned by GET /network
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkState {
     pub remotes: Option<RemotesMap>,
@@ -39,4 +41,15 @@ pub struct NetworkUpdate {
     pub leader: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<Uuid>,
+}
+
+/// Response of PATCH /network.
+///
+/// Meilisearch enqueues a `networkTopologyChange` task when the network has a leader.
+/// Without a leader, it applies the update at once and returns the new network state.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum NetworkUpdateResponse {
+    Task(TaskInfo),
+    Network(NetworkState),
 }

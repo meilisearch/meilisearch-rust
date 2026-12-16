@@ -570,7 +570,7 @@ update_faceting_settings_1: |-
   facet_sort_setting.insert(String::from("*"), FacetSortValue::Alpha);
   facet_sort_setting.insert(String::from("genres"), FacetSortValue::Count);
   let mut faceting = FacetingSettings {
-    max_values_per_facet: 2,
+    max_values_per_facet: Some(2),
     sort_facet_values_by: Some(facet_sort_setting),
   };
 
@@ -685,7 +685,7 @@ update_network_1: |-
     ..meilisearch_sdk::network::NetworkUpdate::default()
   };
 
-  let task: TaskInfo = client
+  let response: meilisearch_sdk::network::NetworkUpdateResponse = client
     .update_network_state(&update)
     .await
     .unwrap();
@@ -1293,7 +1293,7 @@ facet_search_2: |-
   let mut facet_sort_setting = BTreeMap::new();
   facet_sort_setting.insert("genres".to_string(), FacetSortValue::Count);
   let faceting = FacetingSettings {
-    max_values_per_facet: 100,
+    max_values_per_facet: Some(100),
     sort_facet_values_by: Some(facet_sort_setting),
   };
 
@@ -1406,7 +1406,7 @@ update_embedders_1: |-
   let embedders = HashMap::from([(
     String::from("default"),
     Embedder {
-      source: EmbedderSource::OpenAi,
+      source: Some(EmbedderSource::OpenAi),
       api_key: Some(String::from("OPEN_AI_API_KEY")),
       model: Some(String::from("text-embedding-3-small")),
       document_template: Some(String::from("A document titled '{{doc.title}}' whose description starts with {{doc.overview|truncatewords: 20}}")),
