@@ -9,11 +9,11 @@ use crate::{
     errors::*,
     indexes::*,
     key::{Key, KeyBuilder, KeyUpdater, KeysQuery, KeysResults},
-    network::{NetworkState, NetworkUpdate},
+    network::{NetworkState, NetworkUpdate, NetworkUpdateResponse},
     request::*,
     search::*,
     task_info::TaskInfo,
-    tasks::{Task, TasksCancelQuery, TasksDeleteQuery, TasksResults, TasksSearchQuery},
+    tasks::{Task, TaskUid, TasksCancelQuery, TasksDeleteQuery, TasksResults, TasksSearchQuery},
     utils::SleepBackend,
     webhooks::{WebhookCreate, WebhookInfo, WebhookList, WebhookUpdate},
     DefaultHttpClient,
@@ -933,10 +933,11 @@ impl<Http: HttpClient> Client<Http> {
         }
 
         let sleep_backend = self.sleep_backend();
+        let task_uid = *task_id.as_ref();
         let deadline = sleep_backend.sleep(timeout);
         let polling = async {
             loop {
-                let task = self.get_task(&task_id).await?;
+                let task = self.get_task(task_uid).await?;
                 if matches!(task, Task::Failed { .. } | Task::Succeeded { .. }) {
                     return Ok(task);
                 }
@@ -951,7 +952,7 @@ impl<Http: HttpClient> Client<Http> {
         }
     }
 
-    /// Get a task from the server given a task id.
+    /// Get a task from the server given a task uid, or a value that holds one such as a [`TaskInfo`] or a [`Task`].
     ///
     /// # Example
     ///
@@ -967,13 +968,16 @@ impl<Http: HttpClient> Client<Http> {
     /// let task = index.delete_all_documents().await.unwrap();
     ///
     /// let task = client.get_task(task).await.unwrap();
+    ///
+    /// // Or with the task uid only
+    /// let task = client.get_task(task.get_uid()).await.unwrap();
     /// # index.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
     /// # });
     /// ```
-    pub async fn get_task(&self, task_id: impl AsRef<u32>) -> Result<Task, Error> {
+    pub async fn get_task(&self, task_id: impl TaskUid) -> Result<Task, Error> {
         self.http_client
             .request::<(), (), Task>(
-                &format!("{}/tasks/{}", self.host, task_id.as_ref()),
+                &format!("{}/tasks/{}", self.host, task_id.task_uid()),
                 Method::Get { query: () },
                 200,
             )
@@ -1254,10 +1258,14 @@ impl<Http: HttpClient> Client<Http> {
 
     /// Partially update the network state (/network).
     ///
-    /// Returns a `networkTopologyChange` task that can be awaited for completion.
-    pub async fn update_network_state(&self, body: &NetworkUpdate) -> Result<TaskInfo, Error> {
+    /// Returns a `networkTopologyChange` task that can be awaited for completion when the network has a leader,
+    /// or the updated network state otherwise. See [`NetworkUpdateResponse`].
+    pub async fn update_network_state(
+        &self,
+        body: &NetworkUpdate,
+    ) -> Result<NetworkUpdateResponse, Error> {
         self.http_client
-            .request::<(), &NetworkUpdate, TaskInfo>(
+            .request::<(), &NetworkUpdate, NetworkUpdateResponse>(
                 &format!("{}/network", self.host),
                 Method::Patch { query: (), body },
                 202,
@@ -1266,7 +1274,7 @@ impl<Http: HttpClient> Client<Http> {
     }
 
     /// Convenience: set self to a remote name.
-    pub async fn set_self_remote(&self, name: &str) -> Result<TaskInfo, Error> {
+    pub async fn set_self_remote(&self, name: &str) -> Result<NetworkUpdateResponse, Error> {
         let update = NetworkUpdate {
             self_name: Some(name.to_string()),
             ..NetworkUpdate::default()
@@ -1277,7 +1285,7 @@ impl<Http: HttpClient> Client<Http> {
     /// Convenience: set the leader value in the network configuration.
     ///
     /// This is required when enabling sharding in Meilisearch v1.30+.
-    pub async fn set_network_leader(&self, leader: &str) -> Result<TaskInfo, Error> {
+    pub async fn set_network_leader(&self, leader: &str) -> Result<NetworkUpdateResponse, Error> {
         let update = NetworkUpdate {
             leader: Some(leader.to_string()),
             ..NetworkUpdate::default()
@@ -1620,10 +1628,13 @@ mod tests {
             ..NetworkUpdate::default()
         };
 
-        let task = client
+        let response = client
             .update_network_state(&update)
             .await
             .expect("update_network_state failed");
+        let NetworkUpdateResponse::Task(task) = response else {
+            panic!("expected a task, got {:?}", response);
+        };
         assert_eq!(task.task_uid, 42);
         match task.update_type {
             TaskType::NetworkTopologyChange { details } => {
@@ -1641,6 +1652,49 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_update_network_without_leader_returns_network() {
+        let mut s = mockito::Server::new_async().await;
+        let base = s.url();
+
+        // Response of Meilisearch v1.60.1 when the network has no leader
+        let response_body = serde_json::json!({
+            "self": "ms-00",
+            "remotes": {
+                "ms-00": {
+                    "url": "http://ms-00",
+                    "searchApiKey": "XXX...",
+                    "writeApiKey": null,
+                    "status": "available"
+                }
+            },
+            "shards": {},
+            "leader": null,
+            "version": "01a27fed-9bd9-72c0-af59-b8bfcfddda78"
+        })
+        .to_string();
+
+        let _m = s
+            .mock("PATCH", "/network")
+            .match_body(mockito::Matcher::Json(
+                serde_json::json!({ "self": "ms-00" }),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(response_body)
+            .create_async()
+            .await;
+
+        let client = Client::new(base, None::<String>).unwrap();
+        let response = client.set_self_remote("ms-00").await.unwrap();
+        let NetworkUpdateResponse::Network(network) = response else {
+            panic!("expected the network, got {:?}", response);
+        };
+        assert_eq!(network.self_name.as_deref(), Some("ms-00"));
+        assert_eq!(network.leader, None);
+        assert!(network.remotes.unwrap().contains_key("ms-00"));
+    }
+
     use big_s::S;
     use time::OffsetDateTime;
 
@@ -1651,6 +1705,29 @@ mod tests {
     #[derive(Debug, Serialize, Deserialize, PartialEq)]
     struct Document {
         id: String,
+    }
+
+    #[meilisearch_test]
+    async fn test_get_task_with_uid(client: Client, index: Index) {
+        let task_info = index.delete_all_documents().await.unwrap();
+
+        let task = client.get_task(task_info.task_uid).await.unwrap();
+
+        assert_eq!(task.get_uid(), task_info.task_uid);
+    }
+
+    #[meilisearch_test]
+    async fn test_set_self_remote_without_leader(client: Client) {
+        let mut features = crate::features::ExperimentalFeatures::new(&client);
+        features.set_network(true);
+        features.update().await.unwrap();
+
+        let response = client.set_self_remote("ms-00").await.unwrap();
+
+        let NetworkUpdateResponse::Network(network) = response else {
+            panic!("expected the network, got {:?}", response);
+        };
+        assert_eq!(network.self_name.as_deref(), Some("ms-00"));
     }
 
     #[meilisearch_test]
