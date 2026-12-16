@@ -16,7 +16,9 @@ pub struct PaginationSetting {
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MinWordSizeForTypos {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub one_typo: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub two_typos: Option<u8>,
 }
 
@@ -24,9 +26,13 @@ pub struct MinWordSizeForTypos {
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct TypoToleranceSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disable_on_attributes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disable_on_words: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub min_word_size_for_typos: Option<MinWordSizeForTypos>,
     /// Deactivate typo tolerance on high entropy words such as numbers
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,7 +67,8 @@ pub enum PrefixSearchSettings {
 #[serde(rename_all = "camelCase")]
 pub struct FacetingSettings {
     /// Maximum number of facet values returned for each facet. Values are sorted in ascending lexicographical order
-    pub max_values_per_facet: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_values_per_facet: Option<usize>,
     /// Customize facet order to sort by descending value count (count) or ascending alphanumeric order (alpha)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort_facet_values_by: Option<BTreeMap<String, FacetSortValue>>,
@@ -138,8 +145,10 @@ pub struct EmbedderDistribution {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Embedder {
-    /// The third-party tool that will generate embeddings from documents
-    pub source: EmbedderSource,
+    /// The third-party tool that will generate embeddings from documents.
+    /// Required when creating an embedder, optional when updating one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<EmbedderSource>,
 
     /// The URL Meilisearch contacts when querying the embedder
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -504,7 +513,7 @@ impl Settings {
     #[must_use]
     pub fn with_max_values_per_facet(mut self, max_values_per_facet: usize) -> Settings {
         let mut faceting = self.faceting.take().unwrap_or_default();
-        faceting.max_values_per_facet = max_values_per_facet;
+        faceting.max_values_per_facet = Some(max_values_per_facet);
         Settings {
             faceting: Some(faceting),
             ..self
@@ -1186,7 +1195,7 @@ impl<Http: HttpClient> Index<Http> {
     /// # let t = index.set_embedders(&HashMap::from([(
     /// #         String::from("default"),
     /// #         Embedder {
-    /// #             source: EmbedderSource::UserProvided,
+    /// #             source: Some(EmbedderSource::UserProvided),
     /// #             dimensions: Some(1),
     /// #             ..Embedder::default()
     /// #         }
@@ -1229,7 +1238,7 @@ impl<Http: HttpClient> Index<Http> {
     /// let t = index.set_embedders(&HashMap::from([(
     ///         String::from("default"),
     ///         Embedder {
-    ///             source: EmbedderSource::UserProvided,
+    ///             source: Some(EmbedderSource::UserProvided),
     ///             dimensions: Some(1),
     ///             ..Embedder::default()
     ///         }
@@ -1851,7 +1860,7 @@ impl<Http: HttpClient> Index<Http> {
     /// let mut index = client.index("set_faceting");
     ///
     /// let mut faceting = FacetingSettings {
-    ///     max_values_per_facet: 12,
+    ///     max_values_per_facet: Some(12),
     ///     sort_facet_values_by: None,
     /// };
     ///
@@ -3110,7 +3119,7 @@ mod tests {
         let mut expected_facet_sort_setting = BTreeMap::new();
         expected_facet_sort_setting.insert("*".to_string(), FacetSortValue::Alpha);
         let expected_faceting = FacetingSettings {
-            max_values_per_facet: 5,
+            max_values_per_facet: Some(5),
             sort_facet_values_by: Some(expected_facet_sort_setting),
         };
 
@@ -3122,7 +3131,7 @@ mod tests {
         let mut req_facet_sort_setting = BTreeMap::new();
         req_facet_sort_setting.insert("genres".to_string(), FacetSortValue::Count);
         let req_faceting = FacetingSettings {
-            max_values_per_facet: 5,
+            max_values_per_facet: Some(5),
             sort_facet_values_by: Some(req_facet_sort_setting),
         };
         let settings = Settings::new().with_faceting(req_faceting.clone());
@@ -3146,7 +3155,7 @@ mod tests {
     #[meilisearch_test]
     async fn test_get_faceting(index: Index) {
         let req_faceting = FacetingSettings {
-            max_values_per_facet: 100,
+            max_values_per_facet: Some(100),
             sort_facet_values_by: None,
         };
 
@@ -3172,7 +3181,7 @@ mod tests {
     #[meilisearch_test]
     async fn test_set_faceting(client: Client, index: Index) {
         let req_faceting = FacetingSettings {
-            max_values_per_facet: 5,
+            max_values_per_facet: Some(5),
             sort_facet_values_by: None,
         };
         let task_info = index.set_faceting(&req_faceting).await.unwrap();
@@ -3195,7 +3204,7 @@ mod tests {
         let mut req_facet_sort_setting = BTreeMap::new();
         req_facet_sort_setting.insert("genres".to_string(), FacetSortValue::Count);
         let req_faceting = FacetingSettings {
-            max_values_per_facet: 5,
+            max_values_per_facet: Some(5),
             sort_facet_values_by: Some(req_facet_sort_setting),
         };
         let task_info = index.set_faceting(&req_faceting).await.unwrap();
@@ -3219,7 +3228,7 @@ mod tests {
         let task_info = index.reset_faceting().await.unwrap();
         client.wait_for_task(task_info, None, None).await.unwrap();
         let req_faceting = FacetingSettings {
-            max_values_per_facet: 100,
+            max_values_per_facet: Some(100),
             sort_facet_values_by: None,
         };
 
@@ -3423,6 +3432,101 @@ mod tests {
         assert_eq!(default.disable_on_numbers, Some(false));
     }
 
+    #[test]
+    fn typo_tolerance_does_not_serialize_unset_fields() {
+        let typo_tolerance = TypoToleranceSettings {
+            disable_on_attributes: Some(vec!["title".to_string()]),
+            min_word_size_for_typos: Some(MinWordSizeForTypos {
+                one_typo: Some(4),
+                two_typos: None,
+            }),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            serde_json::to_value(&typo_tolerance).unwrap(),
+            json!({ "disableOnAttributes": ["title"], "minWordSizeForTypos": { "oneTypo": 4 } })
+        );
+    }
+
+    #[meilisearch_test]
+    async fn test_set_typo_tolerance_keeps_unset_fields(client: Client, index: Index) {
+        let typo_tolerance = TypoToleranceSettings {
+            disable_on_words: Some(vec!["shrek".to_string()]),
+            min_word_size_for_typos: Some(MinWordSizeForTypos {
+                one_typo: Some(4),
+                two_typos: Some(10),
+            }),
+            ..Default::default()
+        };
+        let task_info = index.set_typo_tolerance(&typo_tolerance).await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let typo_tolerance = TypoToleranceSettings {
+            disable_on_attributes: Some(vec!["title".to_string()]),
+            min_word_size_for_typos: Some(MinWordSizeForTypos {
+                one_typo: Some(3),
+                two_typos: None,
+            }),
+            ..Default::default()
+        };
+        let task_info = index.set_typo_tolerance(&typo_tolerance).await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let res = index.get_typo_tolerance().await.unwrap();
+        assert_eq!(res.disable_on_attributes, Some(vec!["title".to_string()]));
+        assert_eq!(res.disable_on_words, Some(vec!["shrek".to_string()]));
+        assert_eq!(
+            res.min_word_size_for_typos,
+            Some(MinWordSizeForTypos {
+                one_typo: Some(3),
+                two_typos: Some(10),
+            })
+        );
+    }
+
+    #[test]
+    fn sort_facet_values_by_does_not_serialize_max_values_per_facet() {
+        let settings = Settings::new().with_sort_facet_values_by(BTreeMap::from([(
+            "genres".to_string(),
+            FacetSortValue::Count,
+        )]));
+
+        assert_eq!(
+            serde_json::to_value(&settings).unwrap(),
+            json!({ "faceting": { "sortFacetValuesBy": { "genres": "count" } } })
+        );
+    }
+
+    #[meilisearch_test]
+    async fn test_set_sort_facet_values_by_keeps_max_values_per_facet(
+        client: Client,
+        index: Index,
+    ) {
+        let task_info = index
+            .set_settings(&Settings::new().with_max_values_per_facet(5))
+            .await
+            .unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let settings = Settings::new().with_sort_facet_values_by(BTreeMap::from([(
+            "genres".to_string(),
+            FacetSortValue::Count,
+        )]));
+        let task_info = index.set_settings(&settings).await.unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let res = index.get_faceting().await.unwrap();
+        assert_eq!(res.max_values_per_facet, Some(5));
+        assert_eq!(
+            res.sort_facet_values_by,
+            Some(BTreeMap::from([
+                ("*".to_string(), FacetSortValue::Alpha),
+                ("genres".to_string(), FacetSortValue::Count),
+            ]))
+        );
+    }
+
     #[meilisearch_test]
     async fn test_get_proximity_precision(index: Index) {
         let expected = "byWord".to_string();
@@ -3450,7 +3554,7 @@ mod tests {
     #[meilisearch_test]
     async fn test_set_embedder_settings(client: Client, index: Index) {
         let custom_embedder = Embedder {
-            source: EmbedderSource::UserProvided,
+            source: Some(EmbedderSource::UserProvided),
             dimensions: Some(2),
             ..Default::default()
         };
@@ -3465,9 +3569,52 @@ mod tests {
     }
 
     #[test]
+    fn embedder_without_source_serializes() {
+        let embedder = Embedder {
+            binary_quantized: Some(true),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            serde_json::to_value(&embedder).unwrap(),
+            json!({ "binaryQuantized": true })
+        );
+    }
+
+    #[meilisearch_test]
+    async fn test_update_embedder_without_source(client: Client, index: Index) {
+        let embedder = Embedder {
+            source: Some(EmbedderSource::UserProvided),
+            dimensions: Some(2),
+            ..Default::default()
+        };
+        let task_info = index
+            .set_embedders(&HashMap::from([("default".to_string(), embedder)]))
+            .await
+            .unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let update = Embedder {
+            binary_quantized: Some(true),
+            ..Default::default()
+        };
+        let task_info = index
+            .set_embedders(&HashMap::from([("default".to_string(), update)]))
+            .await
+            .unwrap();
+        client.wait_for_task(task_info, None, None).await.unwrap();
+
+        let res = index.get_embedders().await.unwrap();
+        let embedder = &res["default"];
+        assert_eq!(embedder.source, Some(EmbedderSource::UserProvided));
+        assert_eq!(embedder.dimensions, Some(2));
+        assert_eq!(embedder.binary_quantized, Some(true));
+    }
+
+    #[test]
     fn embedder_with_fragments_serializes() {
         let embedder = Embedder {
-            source: EmbedderSource::Rest,
+            source: Some(EmbedderSource::Rest),
             url: Some(String::from("https://example.com/embeddings")),
             indexing_fragments: Some(HashMap::from([(
                 String::from("default"),
