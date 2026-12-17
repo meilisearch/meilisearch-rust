@@ -877,6 +877,8 @@ impl<Http: HttpClient> Client<Http> {
 
     /// Wait until Meilisearch processes a [Task], and get its status.
     ///
+    /// `task_id` = A task uid, or a value that holds one such as a [`TaskInfo`] or a [`Task`].
+    ///
     /// `interval` = The frequency at which the server should be polled. **Default = 50ms**
     ///
     /// `timeout` = The maximum time to wait for processing to complete. **Default = 5000ms**
@@ -913,15 +915,19 @@ impl<Http: HttpClient> Client<Http> {
     ///     Document { id: 1, kind: "title".into(), value: "Harry Potter and the Sorcerer's Stone".to_string() },
     /// ], None).await.unwrap();
     ///
+    /// let task_uid = task.get_task_uid();
     /// let status = client.wait_for_task(task, None, None).await.unwrap();
     ///
     /// assert!(matches!(status, Task::Succeeded { .. }));
+    ///
+    /// // Or with the task uid only
+    /// let status = client.wait_for_task(task_uid, None, None).await.unwrap();
     /// # movies.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
     /// # });
     /// ```
     pub async fn wait_for_task(
         &self,
-        task_id: impl AsRef<u32>,
+        task_id: impl TaskUid,
         interval: Option<Duration>,
         timeout: Option<Duration>,
     ) -> Result<Task, Error> {
@@ -933,7 +939,7 @@ impl<Http: HttpClient> Client<Http> {
         }
 
         let sleep_backend = self.sleep_backend();
-        let task_uid = *task_id.as_ref();
+        let task_uid = task_id.task_uid();
         let deadline = sleep_backend.sleep(timeout);
         let polling = async {
             loop {
@@ -1714,6 +1720,19 @@ mod tests {
         let task = client.get_task(task_info.task_uid).await.unwrap();
 
         assert_eq!(task.get_uid(), task_info.task_uid);
+    }
+
+    #[meilisearch_test]
+    async fn test_wait_for_task_with_uid(client: Client, index: Index) {
+        let task_info = index.delete_all_documents().await.unwrap();
+
+        let task = client
+            .wait_for_task(task_info.task_uid, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(task.get_uid(), task_info.task_uid);
+        assert!(matches!(task, Task::Succeeded { .. }));
     }
 
     #[meilisearch_test]
