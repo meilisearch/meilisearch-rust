@@ -1376,6 +1376,8 @@ impl<Http: HttpClient> Index<Http> {
 
     /// Get a [Task] from a specific [Index] to keep track of [asynchronous operations](https://www.meilisearch.com/docs/learn/advanced/asynchronous_operations).
     ///
+    /// `uid` = A task uid, or a value that holds one such as a [`TaskInfo`] or a [`Task`].
+    ///
     /// # Example
     ///
     /// ```
@@ -1415,14 +1417,17 @@ impl<Http: HttpClient> Index<Http> {
     /// };
     ///
     /// assert_eq!(task.get_task_uid(), from_index);
+    ///
+    /// // Or with the task uid only
+    /// let status = movies.get_task(task.get_task_uid()).await.unwrap();
     /// # movies.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
     /// # });
     /// ```
-    pub async fn get_task(&self, uid: impl AsRef<u32>) -> Result<Task, Error> {
+    pub async fn get_task(&self, uid: impl TaskUid) -> Result<Task, Error> {
         self.client
             .http_client
             .request::<(), (), Task>(
-                &format!("{}/tasks/{}", self.client.host, uid.as_ref()),
+                &format!("{}/tasks/{}", self.client.host, uid.task_uid()),
                 Method::Get { query: () },
                 200,
             )
@@ -1521,6 +1526,8 @@ impl<Http: HttpClient> Index<Http> {
 
     /// Wait until Meilisearch processes a [Task], and get its status.
     ///
+    /// `task_id` = A task uid, or a value that holds one such as a [`TaskInfo`] or a [`Task`].
+    ///
     /// `interval` = The frequency at which the server should be polled. **Default = 50ms**
     ///
     /// `timeout` = The maximum time to wait for processing to complete. **Default = 5000ms**
@@ -1555,15 +1562,19 @@ impl<Http: HttpClient> Index<Http> {
     ///     Document { id: 1, kind: "title".into(), value: "Harry Potter and the Sorcerer's Stone".to_string() },
     /// ], None).await.unwrap();
     ///
+    /// let task_uid = task.get_task_uid();
     /// let status = movies.wait_for_task(task, None, None).await.unwrap();
     ///
     /// assert!(matches!(status, Task::Succeeded { .. }));
+    ///
+    /// // Or with the task uid only
+    /// let status = movies.wait_for_task(task_uid, None, None).await.unwrap();
     /// # movies.delete().await.unwrap().wait_for_completion(&client, None, None).await.unwrap();
     /// # });
     /// ```
     pub async fn wait_for_task(
         &self,
-        task_id: impl AsRef<u32>,
+        task_id: impl TaskUid,
         interval: Option<Duration>,
         timeout: Option<Duration>,
     ) -> Result<Task, Error> {
@@ -2439,6 +2450,20 @@ mod tests {
 
         Ok(())
     }
+    #[meilisearch_test]
+    async fn test_get_task_and_wait_for_task_with_uid(index: Index) -> Result<(), Error> {
+        let task_info = index.delete_all_documents().await?;
+        let uid = task_info.get_task_uid();
+
+        let task = index.wait_for_task(uid, None, None).await?;
+        assert_eq!(task.get_uid(), uid);
+        assert!(matches!(task, Task::Succeeded { .. }));
+
+        let task = index.get_task(uid).await?;
+        assert_eq!(task.get_uid(), uid);
+        Ok(())
+    }
+
     #[meilisearch_test]
 
     async fn test_get_one_task(client: Client, index: Index) -> Result<(), Error> {
