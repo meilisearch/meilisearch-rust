@@ -968,7 +968,7 @@ getting_started_check_task_status: |-
 filtering_update_settings_1: |-
   let task: TaskInfo = client
     .index("movie_ratings")
-    .set_filterable_attributes(["genres", "director", "release_date", "ratings"])
+    .set_filterable_attributes(["genres", "director", "release_date", "rating"])
     .await
     .unwrap();
 faceted_search_update_settings_1: |-
@@ -1814,7 +1814,7 @@ cloudflare_embedder_1: |-
     .unwrap();
 combine_filters_and_sort_1: |-
   let settings = Settings::new()
-    .with_filterable_attributes(["genres", "release_date"])
+    .with_filterable_attributes(["genres", "release_date", "rating"])
     .with_sortable_attributes(["rating", "release_date"]);
 
   let task: TaskInfo = client
