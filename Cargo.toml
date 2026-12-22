@@ -38,12 +38,13 @@ tokio = { version = "1.38", optional = true, features = ["time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1.17.0", default-features = false, features = ["v4", "js", "serde"] }
-web-sys = "0.3.77"
+web-sys = { version = "0.3.77", features = ["Headers", "ReadableStream", "Request", "RequestInit", "Response"] }
 wasm-bindgen-futures = "0.4"
+wasm-streams = { version = "0.4", optional = true }
 
 [features]
 default = ["reqwest", "tls", "jwt_aws_lc_rs"]
-reqwest = ["dep:reqwest", "dep:tokio", "pin-project-lite", "bytes"]
+reqwest = ["dep:reqwest", "dep:tokio", "pin-project-lite", "bytes", "dep:wasm-streams"]
 tls = ["reqwest/rustls-tls"]
 futures-unsend = []
 jwt_aws_lc_rs = ["jsonwebtoken/aws_lc_rs"]
