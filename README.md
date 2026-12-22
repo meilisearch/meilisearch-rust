@@ -244,6 +244,8 @@ You may be interested by the `futures-unsend` feature which lets you specify a n
 #### Wasm support <!-- omit in TOC -->
 
 The SDK supports wasm through reqwest. You'll need to enable the `futures-unsend` feature while importing it, though.
+For large browser uploads, use `reqwest::WasmStreamingClient` with `Client::new_with_client`
+to stream raw document payloads over HTTPS with HTTP/2 or HTTP/3.
 
 ## 🌐 Running in the Browser with WASM <!-- omit in TOC -->
 

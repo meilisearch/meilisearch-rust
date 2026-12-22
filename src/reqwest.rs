@@ -8,12 +8,18 @@ use bytes::{Bytes, BytesMut};
 use futures_core::Stream;
 use futures_io::AsyncRead;
 use pin_project_lite::pin_project;
+use reqwest::header::{self, HeaderMap, HeaderValue};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     errors::Error,
     request::{parse_response, HttpClient, Method},
 };
+
+#[cfg(all(target_arch = "wasm32", feature = "futures-unsend"))]
+mod wasm;
+#[cfg(all(target_arch = "wasm32", feature = "futures-unsend"))]
+pub use wasm::WasmStreamingClient;
 
 #[derive(Debug, Clone, Default)]
 pub struct ReqwestClient {
@@ -22,37 +28,39 @@ pub struct ReqwestClient {
 
 impl ReqwestClient {
     pub fn new(api_key: Option<&str>) -> Result<Self, Error> {
-        use reqwest::{header, ClientBuilder};
+        Self::with_headers(client_headers(api_key))
+    }
 
-        let builder = ClientBuilder::new();
-        let mut headers = header::HeaderMap::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        headers.insert(
-            header::USER_AGENT,
-            header::HeaderValue::from_str(&qualified_version()).unwrap(),
-        );
-        #[cfg(target_arch = "wasm32")]
-        headers.insert(
-            header::HeaderName::from_static("x-meilisearch-client"),
-            header::HeaderValue::from_str(&qualified_version()).unwrap(),
-        );
-
-        if let Some(api_key) = api_key {
-            headers.insert(
-                header::AUTHORIZATION,
-                header::HeaderValue::from_str(&format!("Bearer {api_key}")).unwrap(),
-            );
-        }
-
-        let builder = builder.default_headers(headers);
-        let client = builder.build()?;
-
+    fn with_headers(headers: HeaderMap) -> Result<Self, Error> {
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()?;
         Ok(ReqwestClient { client })
     }
 
     pub(crate) fn inner(&self) -> &reqwest::Client {
         &self.client
     }
+}
+
+fn client_headers(api_key: Option<&str>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let client_header = header::USER_AGENT;
+    #[cfg(target_arch = "wasm32")]
+    let client_header = header::HeaderName::from_static("x-meilisearch-client");
+    headers.insert(
+        client_header,
+        HeaderValue::from_str(&qualified_version()).unwrap(),
+    );
+
+    if let Some(api_key) = api_key {
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {api_key}")).unwrap(),
+        );
+    }
+    headers
 }
 
 #[cfg_attr(feature = "futures-unsend", async_trait(?Send))]
@@ -69,21 +77,10 @@ impl HttpClient for ReqwestClient {
         content_type: &str,
         expected_status_code: u16,
     ) -> Result<Output, Error> {
-        use reqwest::header;
-
-        let query = method.query();
-        let query = yaup::to_string(query)?;
-
-        let url = if query.is_empty() {
-            url.to_string()
-        } else {
-            format!("{url}{query}")
-        };
-
+        let url = request_url(url, method.query())?;
         let mut request = self.client.request(verb(&method), &url);
 
         if let Some(body) = method.into_body() {
-            // TODO: Currently reqwest doesn't support streaming data in wasm so we need to collect everything in RAM
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let stream = ReaderStream::new(body);
@@ -120,6 +117,11 @@ impl HttpClient for ReqwestClient {
     fn is_tokio(&self) -> bool {
         true
     }
+}
+
+fn request_url(url: &str, query: &impl Serialize) -> Result<String, Error> {
+    let query = yaup::to_string(query)?;
+    Ok(format!("{url}{query}"))
 }
 
 fn verb<Q, B>(method: &Method<Q, B>) -> reqwest::Method {
