@@ -8,7 +8,7 @@ use wasm_streams::ReadableStream;
 use web_sys::{
     js_sys::{self, Function, JsString, Promise, Reflect},
     wasm_bindgen::{JsCast, JsValue},
-    Request, RequestInit, Response,
+    AbortController, Request, RequestInit, Response,
 };
 
 use super::{client_headers, request_url, verb, HeaderMap, ReqwestClient};
@@ -96,21 +96,24 @@ impl HttpClient for WasmStreamingClient {
             }
         };
         let url = request_url(url, &query)?;
+        let source = js_sys::Object::new();
+        Reflect::set(&source, &"type".into(), &"bytes".into()).map_err(fetch_error)?;
+        web_sys::ReadableStream::new_with_underlying_source(&source)
+            .map_err(|_| unsupported("This browser does not support readable byte streams"))?;
+
         let stream = ReadableStream::from_async_read(body, 8 * 1024).into_raw();
+        let controller = AbortController::new().map_err(fetch_error)?;
         let init = RequestInit::new();
         init.set_method(verb.as_str());
         init.set_body_opt_readable_stream(Some(&stream));
+        init.set_signal(Some(&controller.signal()));
         Reflect::set(&init, &"duplex".into(), &"half".into()).map_err(fetch_error)?;
         let request = Request::new_with_str_and_init(&url, &init).map_err(fetch_error)?;
         let headers = request.headers();
         // A browser that coerces the stream to a string assigns a text content type.
         if headers.has("content-type").map_err(fetch_error)? {
-            return Err(Error::Other(
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "This browser does not support streaming request bodies",
-                )
-                .into(),
+            return Err(unsupported(
+                "This browser does not support streaming request bodies",
             ));
         }
         for (name, value) in &self.headers {
@@ -121,13 +124,25 @@ impl HttpClient for WasmStreamingClient {
             .set("content-type", content_type)
             .map_err(fetch_error)?;
 
+        let mut abort_on_drop = AbortOnDrop(Some(controller));
         let (status, text) = fetch(request).await.map_err(fetch_error)?;
+        abort_on_drop.0.take();
         let text = if text.is_empty() { "null" } else { &text };
         parse_response(status, expected_status_code, text, url)
     }
 
     fn is_tokio(&self) -> bool {
         self.buffered.is_tokio()
+    }
+}
+
+struct AbortOnDrop(Option<AbortController>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(controller) = &self.0 {
+            controller.abort();
+        }
     }
 }
 
@@ -140,6 +155,10 @@ async fn fetch(request: Request) -> Result<(u16, String), JsValue> {
         .await?
         .dyn_into::<JsString>()?;
     Ok((response.status(), text.into()))
+}
+
+fn unsupported(message: &'static str) -> Error {
+    Error::Other(io::Error::new(io::ErrorKind::Unsupported, message).into())
 }
 
 fn fetch_error(cause: JsValue) -> Error {
