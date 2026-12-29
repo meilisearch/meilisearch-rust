@@ -1,7 +1,12 @@
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::{client::Client, errors::Error, request::HttpClient};
+use crate::{
+    client::Client,
+    errors::Error,
+    request::{HttpClient, Method},
+};
 
 /// Represents a [meilisearch key](https://www.meilisearch.com/docs/reference/api/keys#returned-fields).
 ///
@@ -114,17 +119,18 @@ impl Key {
     /// # });
     /// ```
     pub async fn update<Http: HttpClient>(&self, client: &Client<Http>) -> Result<Key, Error> {
-        // only send description and name
-        let mut key_update = KeyUpdater::new(self);
-
-        if let Some(ref description) = self.description {
-            key_update.with_description(description);
-        }
-        if let Some(ref name) = self.name {
-            key_update.with_name(name);
-        }
-
-        key_update.execute(client).await
+        // only send description and name, a `None` is sent as `null` so it removes the value
+        client
+            .http_client
+            .request::<(), _, Key>(
+                &format!("{}/keys/{}", client.host, self.key),
+                Method::Patch {
+                    body: json!({ "description": self.description, "name": self.name }),
+                    query: (),
+                },
+                200,
+            )
+            .await
     }
 
     /// Delete the [Key].
@@ -165,7 +171,9 @@ impl AsRef<Key> for Key {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyUpdater {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing)]
     pub key: String,
@@ -727,4 +735,27 @@ pub struct KeysResults {
     pub results: Vec<Key>,
     pub limit: u32,
     pub offset: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn key_updater_only_sends_the_fields_that_are_set() {
+        let mut updater = KeyUpdater::new("key");
+        updater.with_name("new name");
+        assert_eq!(
+            serde_json::to_value(&updater).unwrap(),
+            json!({ "name": "new name" })
+        );
+
+        let mut updater = KeyUpdater::new("key");
+        updater.with_description("new description");
+        assert_eq!(
+            serde_json::to_value(&updater).unwrap(),
+            json!({ "description": "new description" })
+        );
+    }
 }
