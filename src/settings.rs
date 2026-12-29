@@ -1,4 +1,3 @@
-use crate::utils::encode_path;
 use crate::{
     errors::Error,
     indexes::Index,
@@ -628,15 +627,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn get_settings(&self) -> Result<Settings, Error> {
         self.client
             .http_client
-            .request::<(), (), Settings>(
-                &format!(
-                    "{}/indexes/{}/settings",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
-                Method::Get { query: () },
-                200,
-            )
+            .request::<(), (), Settings>(&self.url("/settings"), Method::Get { query: () }, 200)
             .await
     }
 
@@ -664,11 +655,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), HashMap<String, Vec<String>>>(
-                &format!(
-                    "{}/indexes/{}/settings/synonyms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/synonyms"),
                 Method::Get { query: () },
                 200,
             )
@@ -699,11 +686,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), PaginationSetting>(
-                &format!(
-                    "{}/indexes/{}/settings/pagination",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/pagination"),
                 Method::Get { query: () },
                 200,
             )
@@ -733,11 +716,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/stop-words",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/stop-words"),
                 Method::Get { query: () },
                 200,
             )
@@ -768,11 +747,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/ranking-rules",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/ranking-rules"),
                 Method::Get { query: () },
                 200,
             )
@@ -803,11 +778,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/filterable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/filterable-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -824,11 +795,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<FilterableAttribute>>(
-                &format!(
-                    "{}/indexes/{}/settings/filterable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/filterable-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -859,11 +826,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/sortable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/sortable-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -894,11 +857,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Option<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/distinct-attribute",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/distinct-attribute"),
                 Method::Get { query: () },
                 200,
             )
@@ -929,11 +888,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/searchable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/searchable-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -964,11 +919,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/displayed-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/displayed-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -999,11 +950,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), FacetingSettings>(
-                &format!(
-                    "{}/indexes/{}/settings/faceting",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/faceting"),
                 Method::Get { query: () },
                 200,
             )
@@ -1033,11 +980,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/dictionary",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/dictionary"),
                 Method::Get { query: () },
                 200,
             )
@@ -1067,11 +1010,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), String>(
-                &format!(
-                    "{}/indexes/{}/settings/proximity-precision",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/proximity-precision"),
                 Method::Get { query: () },
                 200,
             )
@@ -1101,11 +1040,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), bool>(
-                &format!(
-                    "{}/indexes/{}/settings/facet-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/facet-search"),
                 Method::Get { query: () },
                 200,
             )
@@ -1135,11 +1070,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), PrefixSearchSettings>(
-                &format!(
-                    "{}/indexes/{}/settings/prefix-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/prefix-search"),
                 Method::Get { query: () },
                 200,
             )
@@ -1167,11 +1098,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TypoToleranceSettings>(
-                &format!(
-                    "{}/indexes/{}/settings/typo-tolerance",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/typo-tolerance"),
                 Method::Get { query: () },
                 200,
             )
@@ -1210,11 +1137,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Option<HashMap<String, Embedder>>>(
-                &format!(
-                    "{}/indexes/{}/settings/embedders",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/embedders"),
                 Method::Get { query: () },
                 200,
             )
@@ -1257,11 +1180,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &HashMap<String, Embedder>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/embedders",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/embedders"),
                 Method::Patch {
                     query: (),
                     body: embedders,
@@ -1294,11 +1213,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Option<u64>>(
-                &format!(
-                    "{}/indexes/{}/settings/search-cutoff-ms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/search-cutoff-ms"),
                 Method::Get { query: () },
                 200,
             )
@@ -1326,11 +1241,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/separator-tokens"),
                 Method::Get { query: () },
                 200,
             )
@@ -1358,11 +1269,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Vec<String>>(
-                &format!(
-                    "{}/indexes/{}/settings/non-separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/non-separator-tokens"),
                 Method::Get { query: () },
                 200,
             )
@@ -1392,11 +1299,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), Option<Vec<LocalizedAttributes>>>(
-                &format!(
-                    "{}/indexes/{}/settings/localized-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/localized-attributes"),
                 Method::Get { query: () },
                 200,
             )
@@ -1434,11 +1337,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &Settings, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings"),
                 Method::Patch {
                     query: (),
                     body: settings,
@@ -1479,11 +1378,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &HashMap<String, Vec<String>>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/synonyms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/synonyms"),
                 Method::Put {
                     query: (),
                     body: synonyms,
@@ -1517,11 +1412,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &PaginationSetting, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/pagination",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/pagination"),
                 Method::Patch {
                     query: (),
                     body: &pagination,
@@ -1558,11 +1449,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/stop-words",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/stop-words"),
                 Method::Put {
                     query: (),
                     body: stop_words
@@ -1611,11 +1498,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/ranking-rules",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/ranking-rules"),
                 Method::Put {
                     query: (),
                     body: ranking_rules
@@ -1656,11 +1539,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<FilterableAttribute>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/filterable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/filterable-attributes"),
                 Method::Put {
                     query: (),
                     body: filterable_attributes
@@ -1681,11 +1560,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<FilterableAttribute>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/filterable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/filterable-attributes"),
                 Method::Put {
                     query: (),
                     body: filterable_attributes.into_iter().collect(),
@@ -1722,11 +1597,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/sortable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/sortable-attributes"),
                 Method::Put {
                     query: (),
                     body: sortable_attributes
@@ -1765,11 +1636,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), String, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/distinct-attribute",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/distinct-attribute"),
                 Method::Put {
                     query: (),
                     body: distinct_attribute.as_ref().to_string(),
@@ -1805,11 +1672,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/searchable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/searchable-attributes"),
                 Method::Put {
                     query: (),
                     body: searchable_attributes
@@ -1848,11 +1711,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/displayed-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/displayed-attributes"),
                 Method::Put {
                     query: (),
                     body: displayed_attributes
@@ -1893,11 +1752,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &FacetingSettings, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/faceting",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/faceting"),
                 Method::Patch {
                     query: (),
                     body: faceting,
@@ -1933,11 +1788,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/dictionary",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/dictionary"),
                 Method::Put {
                     query: (),
                     body: dictionary
@@ -1984,11 +1835,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &TypoToleranceSettings, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/typo-tolerance",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/typo-tolerance"),
                 Method::Patch {
                     query: (),
                     body: typo_tolerance,
@@ -2026,11 +1873,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/separator-tokens"),
                 Method::Put {
                     query: (),
                     body: separator_token,
@@ -2068,11 +1911,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &Vec<String>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/non-separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/non-separator-tokens"),
                 Method::Put {
                     query: (),
                     body: non_separator_token,
@@ -2108,11 +1947,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), String, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/proximity-precision",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/proximity-precision"),
                 Method::Put {
                     query: (),
                     body: proximity_precision,
@@ -2145,11 +1980,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), bool, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/facet-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/facet-search"),
                 Method::Put {
                     query: (),
                     body: facet_search,
@@ -2185,11 +2016,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), PrefixSearchSettings, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/prefix-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/prefix-search"),
                 Method::Put {
                     query: (),
                     body: prefix_search,
@@ -2222,11 +2049,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), Option<u64>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/search-cutoff-ms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/search-cutoff-ms"),
                 Method::Put {
                     body: ms,
                     query: (),
@@ -2267,11 +2090,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &Vec<LocalizedAttributes>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/localized-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/localized-attributes"),
                 Method::Put {
                     query: (),
                     body: localized_attributes,
@@ -2305,15 +2124,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn reset_settings(&self) -> Result<TaskInfo, Error> {
         self.client
             .http_client
-            .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
-                Method::Delete { query: () },
-                202,
-            )
+            .request::<(), (), TaskInfo>(&self.url("/settings"), Method::Delete { query: () }, 202)
             .await
     }
 
@@ -2340,11 +2151,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/synonyms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/synonyms"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2374,11 +2181,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/pagination",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/pagination"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2407,11 +2210,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/stop-words",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/stop-words"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2443,11 +2242,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/ranking-rules",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/ranking-rules"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2477,11 +2272,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/filterable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/filterable-attributes"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2511,11 +2302,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/sortable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/sortable-attributes"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2545,11 +2332,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/distinct-attribute",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/distinct-attribute"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2580,11 +2363,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/searchable-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/searchable-attributes"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2614,11 +2393,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/displayed-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/displayed-attributes"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2648,11 +2423,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/faceting",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/faceting"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2682,11 +2453,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/dictionary",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/dictionary"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2716,11 +2483,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/typo-tolerance",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/typo-tolerance"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2750,11 +2513,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/proximity-precision",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/proximity-precision"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2784,11 +2543,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/embedders",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/embedders"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2818,11 +2573,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/facet-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/facet-search"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2852,11 +2603,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/prefix-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/prefix-search"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2886,11 +2633,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/search-cutoff-ms",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/search-cutoff-ms"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2920,11 +2663,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/separator-tokens"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2954,11 +2693,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/non-separator-tokens",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/non-separator-tokens"),
                 Method::Delete { query: () },
                 202,
             )
@@ -2988,11 +2723,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/settings/localized-attributes",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/settings/localized-attributes"),
                 Method::Delete { query: () },
                 202,
             )

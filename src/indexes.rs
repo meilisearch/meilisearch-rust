@@ -1,4 +1,3 @@
-use crate::utils::encode_path;
 use crate::{
     client::Client,
     documents::{DocumentDeletionQuery, DocumentQuery, DocumentsQuery, DocumentsResults},
@@ -8,6 +7,7 @@ use crate::{
     similar::*,
     task_info::TaskInfo,
     tasks::*,
+    utils::encode_path,
     DefaultHttpClient,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -79,6 +79,15 @@ pub struct Index<Http: HttpClient = DefaultHttpClient> {
 }
 
 impl<Http: HttpClient> Index<Http> {
+    /// Returns the URL of a route of this index. `path` is the part after `/indexes/{uid}`.
+    pub(crate) fn url(&self, path: &str) -> String {
+        format!(
+            "{}/indexes/{}{path}",
+            self.client.host,
+            encode_path(&self.uid)
+        )
+    }
+
     pub fn new(uid: impl Into<String>, client: Client<Http>) -> Index<Http> {
         Index {
             uid: uid.into(),
@@ -186,11 +195,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn delete(self) -> Result<TaskInfo, Error> {
         self.client
             .http_client
-            .request::<(), (), TaskInfo>(
-                &format!("{}/indexes/{}", self.client.host, encode_path(&self.uid)),
-                Method::Delete { query: () },
-                202,
-            )
+            .request::<(), (), TaskInfo>(&self.url(""), Method::Delete { query: () }, 202)
             .await
     }
 
@@ -233,11 +238,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &SearchQuery<Http>, SearchResults<T>>(
-                &format!(
-                    "{}/indexes/{}/search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/search"),
                 Method::Post { body, query: () },
                 200,
             )
@@ -325,11 +326,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &FacetSearchQuery<Http>, FacetSearchResponse>(
-                &format!(
-                    "{}/indexes/{}/facet-search",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/facet-search"),
                 Method::Post { body, query: () },
                 200,
             )
@@ -378,12 +375,7 @@ impl<Http: HttpClient> Index<Http> {
         &self,
         document_id: &str,
     ) -> Result<T, Error> {
-        let url = format!(
-            "{}/indexes/{}/documents/{}",
-            self.client.host,
-            encode_path(&self.uid),
-            encode_path(document_id)
-        );
+        let url = format!("{}/{}", self.url("/documents"), encode_path(document_id));
         self.client
             .http_client
             .request::<(), (), T>(&url, Method::Get { query: () }, 200)
@@ -432,12 +424,7 @@ impl<Http: HttpClient> Index<Http> {
         document_id: &str,
         document_query: &DocumentQuery<'_, Http>,
     ) -> Result<T, Error> {
-        let url = format!(
-            "{}/indexes/{}/documents/{}",
-            self.client.host,
-            encode_path(&self.uid),
-            encode_path(document_id)
-        );
+        let url = format!("{}/{}", self.url("/documents"), encode_path(document_id));
         self.client
             .http_client
             .request::<&DocumentQuery<Http>, (), T>(
@@ -482,11 +469,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn get_documents<T: DeserializeOwned + 'static + Send + Sync>(
         &self,
     ) -> Result<DocumentsResults<T>, Error> {
-        let url = format!(
-            "{}/indexes/{}/documents",
-            self.client.host,
-            encode_path(&self.uid)
-        );
+        let url = self.url("/documents");
         self.client
             .http_client
             .request::<(), (), DocumentsResults<T>>(&url, Method::Get { query: () }, 200)
@@ -535,11 +518,7 @@ impl<Http: HttpClient> Index<Http> {
         documents_query: &DocumentsQuery<'_, Http>,
     ) -> Result<DocumentsResults<T>, Error> {
         if documents_query.filter.is_some() || documents_query.ids.is_some() {
-            let url = format!(
-                "{}/indexes/{}/documents/fetch",
-                self.client.host,
-                encode_path(&self.uid)
-            );
+            let url = self.url("/documents/fetch");
             return self
                 .client
                 .http_client
@@ -573,11 +552,7 @@ impl<Http: HttpClient> Index<Http> {
                 });
         }
 
-        let url = format!(
-            "{}/indexes/{}/documents",
-            self.client.host,
-            encode_path(&self.uid)
-        );
+        let url = self.url("/documents");
         self.client
             .http_client
             .request::<&DocumentsQuery<Http>, (), DocumentsResults<T>>(
@@ -650,17 +625,12 @@ impl<Http: HttpClient> Index<Http> {
     ) -> Result<TaskInfo, Error> {
         let url = if let Some(primary_key) = primary_key {
             format!(
-                "{}/indexes/{}/documents?primaryKey={}",
-                self.client.host,
-                encode_path(&self.uid),
+                "{}?primaryKey={}",
+                self.url("/documents"),
                 encode_path(primary_key)
             )
         } else {
-            format!(
-                "{}/indexes/{}/documents",
-                self.client.host,
-                encode_path(&self.uid)
-            )
+            self.url("/documents")
         };
         self.client
             .http_client
@@ -722,17 +692,12 @@ impl<Http: HttpClient> Index<Http> {
     ) -> Result<TaskInfo, Error> {
         let url = if let Some(primary_key) = primary_key {
             format!(
-                "{}/indexes/{}/documents?primaryKey={}",
-                self.client.host,
-                encode_path(&self.uid),
+                "{}?primaryKey={}",
+                self.url("/documents"),
                 encode_path(primary_key)
             )
         } else {
-            format!(
-                "{}/indexes/{}/documents",
-                self.client.host,
-                encode_path(&self.uid)
-            )
+            self.url("/documents")
         };
         self.client
             .http_client
@@ -998,17 +963,12 @@ impl<Http: HttpClient> Index<Http> {
     ) -> Result<TaskInfo, Error> {
         let url = if let Some(primary_key) = primary_key {
             format!(
-                "{}/indexes/{}/documents?primaryKey={}",
-                self.client.host,
-                encode_path(&self.uid),
+                "{}?primaryKey={}",
+                self.url("/documents"),
                 encode_path(primary_key)
             )
         } else {
-            format!(
-                "{}/indexes/{}/documents",
-                self.client.host,
-                encode_path(&self.uid)
-            )
+            self.url("/documents")
         };
         self.client
             .http_client
@@ -1072,17 +1032,12 @@ impl<Http: HttpClient> Index<Http> {
     ) -> Result<TaskInfo, Error> {
         let url = if let Some(primary_key) = primary_key {
             format!(
-                "{}/indexes/{}/documents?primaryKey={}",
-                self.client.host,
-                encode_path(&self.uid),
+                "{}?primaryKey={}",
+                self.url("/documents"),
                 encode_path(primary_key)
             )
         } else {
-            format!(
-                "{}/indexes/{}/documents",
-                self.client.host,
-                encode_path(&self.uid)
-            )
+            self.url("/documents")
         };
         self.client
             .http_client
@@ -1137,15 +1092,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn delete_all_documents(&self) -> Result<TaskInfo, Error> {
         self.client
             .http_client
-            .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/documents",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
-                Method::Delete { query: () },
-                202,
-            )
+            .request::<(), (), TaskInfo>(&self.url("/documents"), Method::Delete { query: () }, 202)
             .await
     }
 
@@ -1187,9 +1134,8 @@ impl<Http: HttpClient> Index<Http> {
             .http_client
             .request::<(), (), TaskInfo>(
                 &format!(
-                    "{}/indexes/{}/documents/{}",
-                    self.client.host,
-                    encode_path(&self.uid),
+                    "{}/{}",
+                    self.url("/documents"),
                     encode_path(&uid.to_string())
                 ),
                 Method::Delete { query: () },
@@ -1241,11 +1187,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &[T], TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/documents/delete-batch",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/documents/delete-batch"),
                 Method::Post {
                     query: (),
                     body: uids,
@@ -1301,11 +1243,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &DocumentDeletionQuery<Http>, TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/documents/delete",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/documents/delete"),
                 Method::Post {
                     query: (),
                     body: query,
@@ -1424,11 +1362,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), (), TaskInfo>(
-                &format!(
-                    "{}/indexes/{}/compact",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/compact"),
                 Method::Post {
                     query: (),
                     body: (),
@@ -1580,15 +1514,7 @@ impl<Http: HttpClient> Index<Http> {
     pub async fn get_stats(&self) -> Result<IndexStats, Error> {
         self.client
             .http_client
-            .request::<(), (), IndexStats>(
-                &format!(
-                    "{}/indexes/{}/stats",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
-                Method::Get { query: () },
-                200,
-            )
+            .request::<(), (), IndexStats>(&self.url("/stats"), Method::Get { query: () }, 200)
             .await
     }
 
@@ -1837,11 +1763,7 @@ impl<Http: HttpClient> Index<Http> {
         self.client
             .http_client
             .request::<(), &SimilarQuery<Http>, SimilarResults<T>>(
-                &format!(
-                    "{}/indexes/{}/similar",
-                    self.client.host,
-                    encode_path(&self.uid)
-                ),
+                &self.url("/similar"),
                 Method::Post { body, query: () },
                 200,
             )

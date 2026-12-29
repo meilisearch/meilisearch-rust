@@ -1,4 +1,3 @@
-use crate::utils::encode_path;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +7,7 @@ use crate::{
     client::Client,
     errors::Error,
     request::{HttpClient, Method},
+    utils::encode_path,
 };
 
 /// Representation of a chat workspace.

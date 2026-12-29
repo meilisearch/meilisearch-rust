@@ -1,4 +1,3 @@
-use crate::utils::encode_path;
 use serde::de::Error as SerdeError;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +13,7 @@ use crate::{
     search::*,
     task_info::TaskInfo,
     tasks::{Task, TaskUid, TasksCancelQuery, TasksDeleteQuery, TasksResults, TasksSearchQuery},
-    utils::SleepBackend,
+    utils::{encode_path, SleepBackend},
     webhooks::{WebhookCreate, WebhookInfo, WebhookList, WebhookUpdate},
     DefaultHttpClient,
 };
