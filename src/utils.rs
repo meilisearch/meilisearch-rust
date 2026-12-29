@@ -1,3 +1,4 @@
+use crate::errors::Error;
 use std::time::Duration;
 
 #[derive(Debug, Copy, Clone)]
@@ -65,7 +66,13 @@ impl SleepBackend {
 /// Percent-encodes a value used as one URL path segment or one query value.
 ///
 /// An identifier that contains `/`, `?`, `#` or `%` must not change the route of the request.
-pub(crate) fn encode_path(segment: &str) -> String {
+/// `.` and `..` are rejected: URL parsers resolve them as dot segments, also when they are encoded.
+pub(crate) fn encode_path(segment: &str) -> Result<String, Error> {
+    if segment == "." || segment == ".." {
+        return Err(Error::Other(
+            format!("`{segment}` is not a valid identifier").into(),
+        ));
+    }
     let mut encoded = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -74,7 +81,7 @@ pub(crate) fn encode_path(segment: &str) -> String {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    encoded
+    Ok(encoded)
 }
 
 #[cfg(test)]
@@ -117,8 +124,13 @@ mod test {
 
     #[test]
     fn encode_path_keeps_identifier_in_one_segment() {
-        assert_eq!(encode_path("movies_1-a.b~"), "movies_1-a.b~");
-        assert_eq!(encode_path("../../keys/x"), "..%2F..%2Fkeys%2Fx");
-        assert_eq!(encode_path("a?b#c%d\\e é"), "a%3Fb%23c%25d%5Ce%20%C3%A9");
+        assert_eq!(encode_path("movies_1-a.b~").unwrap(), "movies_1-a.b~");
+        assert_eq!(encode_path("../../keys/x").unwrap(), "..%2F..%2Fkeys%2Fx");
+        assert_eq!(
+            encode_path("a?b#c%d\\e é").unwrap(),
+            "a%3Fb%23c%25d%5Ce%20%C3%A9"
+        );
+        assert!(encode_path(".").is_err());
+        assert!(encode_path("..").is_err());
     }
 }

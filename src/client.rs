@@ -413,7 +413,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_raw_index(&self, uid: impl AsRef<str>) -> Result<Value, Error> {
         self.http_client
             .request::<(), (), Value>(
-                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())),
+                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())?),
                 Method::Get { query: () },
                 200,
             )
@@ -479,7 +479,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_index(&self, uid: impl AsRef<str>) -> Result<TaskInfo, Error> {
         self.http_client
             .request::<(), (), TaskInfo>(
-                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())),
+                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())?),
                 Method::Delete { query: () },
                 202,
             )
@@ -730,7 +730,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_key(&self, key: impl AsRef<str>) -> Result<Key, Error> {
         self.http_client
             .request::<(), (), Key>(
-                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())),
+                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())?),
                 Method::Get { query: () },
                 200,
             )
@@ -765,7 +765,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_key(&self, key: impl AsRef<str>) -> Result<(), Error> {
         self.http_client
             .request::<(), (), ()>(
-                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())),
+                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())?),
                 Method::Delete { query: () },
                 204,
             )
@@ -839,7 +839,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn update_key(&self, key: impl AsRef<KeyUpdater>) -> Result<Key, Error> {
         self.http_client
             .request::<(), &KeyUpdater, Key>(
-                &format!("{}/keys/{}", self.host, encode_path(&key.as_ref().key)),
+                &format!("{}/keys/{}", self.host, encode_path(&key.as_ref().key)?),
                 Method::Patch {
                     body: key.as_ref(),
                     query: (),
@@ -1347,7 +1347,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_webhook(&self, uuid: impl AsRef<str>) -> Result<WebhookInfo, Error> {
         self.http_client
             .request::<(), (), WebhookInfo>(
-                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())?),
                 Method::Get { query: () },
                 200,
             )
@@ -1419,7 +1419,7 @@ impl<Http: HttpClient> Client<Http> {
     ) -> Result<WebhookInfo, Error> {
         self.http_client
             .request::<(), &WebhookUpdate, WebhookInfo>(
-                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())?),
                 Method::Patch {
                     query: (),
                     body: webhook,
@@ -1450,7 +1450,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_webhook(&self, uuid: impl AsRef<str>) -> Result<(), Error> {
         self.http_client
             .request::<(), (), ()>(
-                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())?),
                 Method::Delete { query: () },
                 204,
             )
@@ -1535,6 +1535,16 @@ mod tests {
         let client = Client::new(s.url(), Some("masterKey")).unwrap();
         client.delete_index("../../keys/x").await.unwrap();
         _m.assert_async().await;
+
+        // A dot segment is rejected before any request is sent.
+        let error = client.delete_index("..").await.unwrap_err();
+        assert!(matches!(error, Error::Other(_)));
+        let error = client
+            .index("movies")
+            .delete_document("..")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Other(_)));
     }
 
     #[tokio::test]
