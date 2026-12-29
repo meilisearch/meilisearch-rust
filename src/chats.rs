@@ -7,6 +7,7 @@ use crate::{
     client::Client,
     errors::Error,
     request::{HttpClient, Method},
+    utils::encode_path,
 };
 
 /// Representation of a chat workspace.
@@ -213,7 +214,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_chat_workspace(&self, uid: impl AsRef<str>) -> Result<ChatWorkspace, Error> {
         self.http_client
             .request::<(), (), ChatWorkspace>(
-                &format!("{}/chats/{}", self.host, uid.as_ref()),
+                &format!("{}/chats/{}", self.host, encode_path(uid.as_ref())?),
                 Method::Get { query: () },
                 200,
             )
@@ -227,7 +228,11 @@ impl<Http: HttpClient> Client<Http> {
     ) -> Result<ChatWorkspaceSettings, Error> {
         self.http_client
             .request::<(), (), ChatWorkspaceSettings>(
-                &format!("{}/chats/{}/settings", self.host, uid.as_ref()),
+                &format!(
+                    "{}/chats/{}/settings",
+                    self.host,
+                    encode_path(uid.as_ref())?
+                ),
                 Method::Get { query: () },
                 200,
             )
@@ -242,7 +247,11 @@ impl<Http: HttpClient> Client<Http> {
     ) -> Result<ChatWorkspaceSettings, Error> {
         self.http_client
             .request::<(), &ChatWorkspaceSettings, ChatWorkspaceSettings>(
-                &format!("{}/chats/{}/settings", self.host, uid.as_ref()),
+                &format!(
+                    "{}/chats/{}/settings",
+                    self.host,
+                    encode_path(uid.as_ref())?
+                ),
                 Method::Patch {
                     query: (),
                     body: settings,
@@ -259,7 +268,11 @@ impl<Http: HttpClient> Client<Http> {
     ) -> Result<ChatWorkspaceSettings, Error> {
         self.http_client
             .request::<(), (), ChatWorkspaceSettings>(
-                &format!("{}/chats/{}/settings", self.host, uid.as_ref()),
+                &format!(
+                    "{}/chats/{}/settings",
+                    self.host,
+                    encode_path(uid.as_ref())?
+                ),
                 Method::Delete { query: () },
                 200,
             )
@@ -309,7 +322,11 @@ impl Client<crate::reqwest::ReqwestClient> {
         let mut request = self
             .http_client
             .inner()
-            .post(format!("{}/chats/{}/chat/completions", self.host, uid))
+            .post(format!(
+                "{}/chats/{}/chat/completions",
+                self.host,
+                encode_path(uid)?
+            ))
             .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(payload)
