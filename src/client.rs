@@ -1,3 +1,4 @@
+use crate::utils::encode_path;
 use serde::de::Error as SerdeError;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -413,7 +414,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_raw_index(&self, uid: impl AsRef<str>) -> Result<Value, Error> {
         self.http_client
             .request::<(), (), Value>(
-                &format!("{}/indexes/{}", self.host, uid.as_ref()),
+                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())),
                 Method::Get { query: () },
                 200,
             )
@@ -479,7 +480,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_index(&self, uid: impl AsRef<str>) -> Result<TaskInfo, Error> {
         self.http_client
             .request::<(), (), TaskInfo>(
-                &format!("{}/indexes/{}", self.host, uid.as_ref()),
+                &format!("{}/indexes/{}", self.host, encode_path(uid.as_ref())),
                 Method::Delete { query: () },
                 202,
             )
@@ -730,7 +731,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_key(&self, key: impl AsRef<str>) -> Result<Key, Error> {
         self.http_client
             .request::<(), (), Key>(
-                &format!("{}/keys/{}", self.host, key.as_ref()),
+                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())),
                 Method::Get { query: () },
                 200,
             )
@@ -765,7 +766,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_key(&self, key: impl AsRef<str>) -> Result<(), Error> {
         self.http_client
             .request::<(), (), ()>(
-                &format!("{}/keys/{}", self.host, key.as_ref()),
+                &format!("{}/keys/{}", self.host, encode_path(key.as_ref())),
                 Method::Delete { query: () },
                 204,
             )
@@ -839,7 +840,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn update_key(&self, key: impl AsRef<KeyUpdater>) -> Result<Key, Error> {
         self.http_client
             .request::<(), &KeyUpdater, Key>(
-                &format!("{}/keys/{}", self.host, key.as_ref().key),
+                &format!("{}/keys/{}", self.host, encode_path(&key.as_ref().key)),
                 Method::Patch {
                     body: key.as_ref(),
                     query: (),
@@ -1347,7 +1348,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn get_webhook(&self, uuid: impl AsRef<str>) -> Result<WebhookInfo, Error> {
         self.http_client
             .request::<(), (), WebhookInfo>(
-                &format!("{}/webhooks/{}", self.host, uuid.as_ref()),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
                 Method::Get { query: () },
                 200,
             )
@@ -1419,7 +1420,7 @@ impl<Http: HttpClient> Client<Http> {
     ) -> Result<WebhookInfo, Error> {
         self.http_client
             .request::<(), &WebhookUpdate, WebhookInfo>(
-                &format!("{}/webhooks/{}", self.host, uuid.as_ref()),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
                 Method::Patch {
                     query: (),
                     body: webhook,
@@ -1450,7 +1451,7 @@ impl<Http: HttpClient> Client<Http> {
     pub async fn delete_webhook(&self, uuid: impl AsRef<str>) -> Result<(), Error> {
         self.http_client
             .request::<(), (), ()>(
-                &format!("{}/webhooks/{}", self.host, uuid.as_ref()),
+                &format!("{}/webhooks/{}", self.host, encode_path(uuid.as_ref())),
                 Method::Delete { query: () },
                 204,
             )
@@ -1519,6 +1520,23 @@ mod tests {
     use super::*;
     use crate::network::RemoteConfig;
     use crate::tasks::TaskType;
+
+    #[tokio::test]
+    async fn test_delete_index_uid_cannot_reach_another_route() {
+        let mut s = mockito::Server::new_async().await;
+        let _m = s
+            .mock("DELETE", "/indexes/..%2F..%2Fkeys%2Fx")
+            .with_status(202)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"taskUid":1,"indexUid":"x","status":"enqueued","type":"indexDeletion","enqueuedAt":"2026-01-01T00:00:00Z"}"#)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let client = Client::new(s.url(), Some("masterKey")).unwrap();
+        client.delete_index("../../keys/x").await.unwrap();
+        _m.assert_async().await;
+    }
 
     #[tokio::test]
     async fn test_get_network_state_parses_leader_and_version() {
