@@ -18,6 +18,7 @@ use crate::{
 #[derive(Debug, Clone, Default)]
 pub struct ReqwestClient {
     client: reqwest::Client,
+    pub(crate) include_search_metadata: bool,
 }
 
 impl ReqwestClient {
@@ -47,7 +48,10 @@ impl ReqwestClient {
         let builder = builder.default_headers(headers);
         let client = builder.build()?;
 
-        Ok(ReqwestClient { client })
+        Ok(ReqwestClient {
+            client,
+            include_search_metadata: false,
+        })
     }
 
     pub(crate) fn inner(&self) -> &reqwest::Client {
@@ -81,6 +85,10 @@ impl HttpClient for ReqwestClient {
         };
 
         let mut request = self.client.request(verb(&method), &url);
+
+        if self.include_search_metadata {
+            request = request.header("Meili-Include-Metadata", "true");
+        }
 
         if let Some(body) = method.into_body() {
             // TODO: Currently reqwest doesn't support streaming data in wasm so we need to collect everything in RAM
