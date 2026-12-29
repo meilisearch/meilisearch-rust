@@ -942,7 +942,7 @@ pub struct FederatedMultiSearchResponse<T> {
     pub processing_time_ms: usize,
 
     /// [Data for facets present in the search results](https://www.meilisearch.com/docs/reference/api/multi_search#facetsbyindex)
-    pub facets_by_index: Option<ComputedFacets>,
+    pub facets_by_index: Option<HashMap<String, ComputedFacets>>,
 
     /// [Distribution of the given facets](https://www.meilisearch.com/docs/reference/api/multi_search#mergefacets)
     pub facet_distribution: Option<HashMap<String, HashMap<String, usize>>>,
@@ -1184,6 +1184,71 @@ pub(crate) mod tests {
                     "FIELD_D": "VALUE_C"
                 }
             }))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_federated_multi_search_parses_facets_by_index() {
+        let mut s = mockito::Server::new_async().await;
+        let client = Client::new(s.url(), Some("masterKey")).unwrap();
+
+        // `facetsByIndex` is keyed by index uid, as in Meilisearch's `federation_facets_same_indexes` test
+        let facets_by_index = json!({
+            "doggos": {
+                "distribution": {
+                    "doggos.age": { "2": 1, "4": 1, "5": 1, "6": 1 },
+                    "father": { "jean": 1, "jean-baptiste": 1, "romain": 1 },
+                    "mother": { "michelle": 2, "sophie": 1 }
+                },
+                "stats": {
+                    "doggos.age": { "min": 2.0, "max": 6.0 }
+                }
+            }
+        });
+        let body = json!({
+            "hits": [
+                {
+                    "id": 852,
+                    "_federation": {
+                        "indexUid": "doggos",
+                        "queriesPosition": 0,
+                        "weightedRankingScore": 0.9621212121212122
+                    }
+                }
+            ],
+            "processingTimeMs": 0,
+            "limit": 20,
+            "offset": 0,
+            "estimatedTotalHits": 1,
+            "facetsByIndex": facets_by_index
+        });
+        let mock_res = s
+            .mock("POST", "/multi-search")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body.to_string())
+            .create_async()
+            .await;
+
+        let index = client.index("doggos");
+        let mut multi_query = client.multi_search();
+        multi_query.with_search_query(SearchQuery::new(&index).with_query("je").build());
+        let response = multi_query
+            .with_federation(FederationOptions {
+                facets_by_index: Some(HashMap::from([(
+                    S("doggos"),
+                    vec![S("father"), S("mother"), S("doggos.age")],
+                )])),
+                ..Default::default()
+            })
+            .execute::<Value>()
+            .await
+            .unwrap();
+        mock_res.assert_async().await;
+
+        assert_eq!(
+            serde_json::to_value(response.facets_by_index).unwrap(),
+            facets_by_index
         );
     }
 
