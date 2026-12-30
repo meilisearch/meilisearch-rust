@@ -227,6 +227,8 @@
 //! ### Wasm support <!-- omit in TOC -->
 //!
 //! The SDK supports wasm through reqwest. You'll need to enable the `futures-unsend` feature while importing it, though.
+//! For large browser uploads, use `reqwest::WasmStreamingClient` with `Client::new_with_client`
+//! to stream raw document payloads over HTTPS with HTTP/2 or HTTP/3.
 #![warn(clippy::all)]
 #![allow(clippy::needless_doctest_main)]
 
